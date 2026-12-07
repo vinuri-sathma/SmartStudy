@@ -3,6 +3,11 @@ import 'package:flutter/material.dart';
 import '../../core/constants/app_colors.dart';
 import 'dashboard_screen.dart';
 
+import 'package:provider/provider.dart';
+
+import '../../controllers/subject_controller.dart';
+import 'subjects_screen.dart';
+
 class MainNavigationScreen extends StatefulWidget {
   const MainNavigationScreen({super.key});
 
@@ -13,12 +18,15 @@ class MainNavigationScreen extends StatefulWidget {
 class _MainNavigationScreenState extends State<MainNavigationScreen> {
   int _selectedIndex = 0;
 
-  final List<Widget> _screens = const [
-    DashboardScreen(),
-    _PlaceholderScreen(title: 'My Subjects'),
-    _PlaceholderScreen(title: 'Academic Tasks'),
-    _PlaceholderScreen(title: 'Study Schedule'),
-    _PlaceholderScreen(title: 'Smart Study Planner'),
+  final List<Widget> _screens = [
+    const DashboardScreen(),
+    ChangeNotifierProvider(
+      create: (_) => SubjectController(),
+      child: const SubjectsScreen(),
+    ),
+    const _PlaceholderScreen(title: 'Academic Tasks'),
+    const _PlaceholderScreen(title: 'Study Schedule'),
+    const _PlaceholderScreen(title: 'Smart Study Planner'),
   ];
 
   void _onDestinationSelected(int index) {
