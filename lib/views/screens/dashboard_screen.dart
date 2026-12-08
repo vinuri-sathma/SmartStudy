@@ -5,6 +5,7 @@ import '../../core/constants/app_colors.dart';
 import '../widgets/quick_action_card.dart';
 import '../widgets/smart_task_card.dart';
 import '../widgets/upcoming_deadline_card.dart';
+import 'settings_screen.dart';
 
 class DashboardScreen extends StatelessWidget {
   const DashboardScreen({super.key});
@@ -46,10 +47,8 @@ class DashboardScreen extends StatelessWidget {
             tooltip: 'Settings',
             icon: const Icon(Icons.settings_outlined),
             onPressed: () {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text('Settings screen is not available yet.'),
-                ),
+              Navigator.of(context).push(
+                MaterialPageRoute(builder: (context) => const SettingsScreen()),
               );
             },
           ),
