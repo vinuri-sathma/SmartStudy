@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:smartstudy/controllers/academic_task_controller.dart';
+import 'package:smartstudy/controllers/study_session_controller.dart';
 import 'package:smartstudy/controllers/subject_controller.dart';
 import 'package:smartstudy/core/theme/app_theme.dart';
 import 'package:smartstudy/models/academic_task.dart';
@@ -13,13 +14,16 @@ import 'package:smartstudy/views/dialogs/task_details_sheet.dart';
 void main() {
   late AcademicTaskController taskController;
   late SubjectController subjectController;
+  late StudySessionController sessionController;
 
   setUp(() {
     taskController = AcademicTaskController();
     subjectController = SubjectController();
+    sessionController = StudySessionController(taskController);
   });
 
   tearDown(() {
+    sessionController.dispose();
     taskController.dispose();
     subjectController.dispose();
   });
@@ -86,6 +90,7 @@ void main() {
         providers: [
           ChangeNotifierProvider.value(value: taskController),
           ChangeNotifierProvider.value(value: subjectController),
+          ChangeNotifierProvider.value(value: sessionController),
         ],
         child: MaterialApp(
           theme: AppTheme.lightTheme,

@@ -143,10 +143,17 @@ class AcademicTaskController extends ChangeNotifier {
     return true;
   }
 
-  bool deleteTask(String id) {
+  bool deleteTask(
+    String id, {
+    bool Function(String taskId)? hasLinkedSessions,
+  }) {
     final index = _tasks.indexWhere((task) => task.id == id);
 
     if (index == -1) {
+      return false;
+    }
+
+    if (hasLinkedSessions?.call(id) == true) {
       return false;
     }
 

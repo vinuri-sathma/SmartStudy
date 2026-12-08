@@ -1,5 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
+import 'package:smartstudy/controllers/academic_task_controller.dart';
+import 'package:smartstudy/controllers/study_session_controller.dart';
+import 'package:smartstudy/controllers/subject_controller.dart';
 import 'package:smartstudy/core/constants/app_colors.dart';
 import 'package:smartstudy/core/theme/app_theme.dart';
 import 'package:smartstudy/views/screens/dashboard_screen.dart';
@@ -8,15 +12,16 @@ import 'package:smartstudy/views/widgets/dashboard_summary_card.dart';
 import 'package:smartstudy/views/widgets/quick_action_card.dart';
 import 'package:smartstudy/views/widgets/smart_task_card.dart';
 import 'package:smartstudy/views/widgets/upcoming_deadline_card.dart';
-import 'package:provider/provider.dart';
-import 'package:smartstudy/controllers/subject_controller.dart';
-import 'package:smartstudy/controllers/academic_task_controller.dart';
 
 Widget buildTestApp(Widget child) {
   return MultiProvider(
     providers: [
       ChangeNotifierProvider(create: (_) => SubjectController()),
       ChangeNotifierProvider(create: (_) => AcademicTaskController()),
+      ChangeNotifierProvider(
+        create: (context) =>
+            StudySessionController(context.read<AcademicTaskController>()),
+      ),
     ],
     child: MaterialApp(theme: AppTheme.lightTheme, home: child),
   );
@@ -196,6 +201,7 @@ void main() {
 
       await tester.tap(find.text('Database Assignment'));
       await tester.pump();
+
 
       expect(cardPressed, isTrue);
     });

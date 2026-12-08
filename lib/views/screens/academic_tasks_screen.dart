@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import 'package:intl/intl.dart';
 
 import '../../controllers/academic_task_controller.dart';
+import '../../controllers/study_session_controller.dart';
 import '../../controllers/subject_controller.dart';
 import '../../core/constants/app_colors.dart';
 import '../../models/academic_task.dart';
@@ -144,7 +145,54 @@ class _AcademicTasksScreenState extends State<AcademicTasksScreen> {
     }
   }
 
+  Future<void> _showLinkedSessionsWarning(
+    AcademicTask task,
+    int linkedSessionCount,
+  ) async {
+    final sessionLabel = linkedSessionCount == 1
+        ? 'study session'
+        : 'study sessions';
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          icon: const Icon(
+            Icons.warning_amber_rounded,
+            color: AppColors.warning,
+            size: 36,
+          ),
+          title: const Text('Cannot Delete Task'),
+          content: Text(
+            '"${task.title}" is linked to '
+            '$linkedSessionCount $sessionLabel.\n\n'
+            'Please delete or reassign the linked study sessions '
+            'before deleting this academic task.',
+          ),
+          actions: [
+            FilledButton(
+              onPressed: () {
+                Navigator.pop(dialogContext);
+              },
+              child: const Text('OK'),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
   Future<void> _confirmDeleteTask(AcademicTask task) async {
+    final controller = context.read<AcademicTaskController>();
+    final sessionController = context.read<StudySessionController>();
+
+    final linkedSessionCount = sessionController.countSessionsByTask(task.id);
+
+    if (linkedSessionCount > 0) {
+      await _showLinkedSessionsWarning(task, linkedSessionCount);
+      return;
+    }
+
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) {
@@ -182,8 +230,19 @@ class _AcademicTasksScreenState extends State<AcademicTasksScreen> {
       return;
     }
 
-    final controller = context.read<AcademicTaskController>();
-    final success = controller.deleteTask(task.id);
+    final currentLinkedSessionCount = sessionController.countSessionsByTask(
+      task.id,
+    );
+
+    if (currentLinkedSessionCount > 0) {
+      await _showLinkedSessionsWarning(task, currentLinkedSessionCount);
+      return;
+    }
+
+    final success = controller.deleteTask(
+      task.id,
+      hasLinkedSessions: sessionController.hasSessionsForTask,
+    );
 
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -545,7 +604,8 @@ class _AcademicTasksScreenState extends State<AcademicTasksScreen> {
                           ),
                         ),
                         Text(
-                          '${tasks.length} ${tasks.length == 1 ? 'task' : 'tasks'}',
+                          '${tasks.length} '
+                          '${tasks.length == 1 ? 'task' : 'tasks'}',
                           style: textTheme.bodySmall,
                         ),
                       ],

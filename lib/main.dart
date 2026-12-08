@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import 'controllers/academic_task_controller.dart';
+import 'controllers/study_session_controller.dart';
 import 'controllers/subject_controller.dart';
 import 'core/theme/app_theme.dart';
 import 'views/screens/login_screen.dart';
@@ -19,6 +20,10 @@ class MyApp extends StatelessWidget {
       providers: [
         ChangeNotifierProvider(create: (_) => SubjectController()),
         ChangeNotifierProvider(create: (_) => AcademicTaskController()),
+        ChangeNotifierProvider(
+          create: (context) =>
+              StudySessionController(context.read<AcademicTaskController>()),
+        ),
       ],
       child: MaterialApp(
         title: 'SmartStudy',
