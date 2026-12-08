@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
+import 'controllers/academic_task_controller.dart';
+import 'controllers/subject_controller.dart';
 import 'core/theme/app_theme.dart';
 import 'views/screens/login_screen.dart';
 
@@ -12,11 +15,17 @@ class MyApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'SmartStudy',
-      debugShowCheckedModeBanner: false,
-      theme: AppTheme.lightTheme,
-      home: const LoginScreen(),
+    return MultiProvider(
+      providers: [
+        ChangeNotifierProvider(create: (_) => SubjectController()),
+        ChangeNotifierProvider(create: (_) => AcademicTaskController()),
+      ],
+      child: MaterialApp(
+        title: 'SmartStudy',
+        debugShowCheckedModeBanner: false,
+        theme: AppTheme.lightTheme,
+        home: const LoginScreen(),
+      ),
     );
   }
 }

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
+import 'package:smartstudy/controllers/academic_task_controller.dart';
 import 'package:smartstudy/controllers/subject_controller.dart';
 import 'package:smartstudy/core/theme/app_theme.dart';
 import 'package:smartstudy/views/screens/subjects_screen.dart';
@@ -14,8 +15,13 @@ void main() {
     bool loadSampleData = true,
   }) async {
     await tester.pumpWidget(
-      ChangeNotifierProvider(
-        create: (_) => SubjectController(loadSampleData: loadSampleData),
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider(
+            create: (_) => SubjectController(loadSampleData: loadSampleData),
+          ),
+          ChangeNotifierProvider(create: (_) => AcademicTaskController()),
+        ],
         child: MaterialApp(
           theme: AppTheme.lightTheme,
           home: const SubjectsScreen(),

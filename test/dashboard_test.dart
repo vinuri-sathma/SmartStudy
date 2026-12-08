@@ -8,9 +8,18 @@ import 'package:smartstudy/views/widgets/dashboard_summary_card.dart';
 import 'package:smartstudy/views/widgets/quick_action_card.dart';
 import 'package:smartstudy/views/widgets/smart_task_card.dart';
 import 'package:smartstudy/views/widgets/upcoming_deadline_card.dart';
+import 'package:provider/provider.dart';
+import 'package:smartstudy/controllers/subject_controller.dart';
+import 'package:smartstudy/controllers/academic_task_controller.dart';
 
 Widget buildTestApp(Widget child) {
-  return MaterialApp(theme: AppTheme.lightTheme, home: child);
+  return MultiProvider(
+    providers: [
+      ChangeNotifierProvider(create: (_) => SubjectController()),
+      ChangeNotifierProvider(create: (_) => AcademicTaskController()),
+    ],
+    child: MaterialApp(theme: AppTheme.lightTheme, home: child),
+  );
 }
 
 Widget buildTaskCard({

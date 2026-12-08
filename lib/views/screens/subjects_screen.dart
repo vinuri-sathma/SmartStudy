@@ -7,6 +7,7 @@ import '../widgets/subject_card.dart';
 import '../dialogs/subject_form_sheet.dart';
 import '../../models/subject.dart';
 import '../dialogs/subject_details_sheet.dart';
+import '../../controllers/academic_task_controller.dart';
 
 class SubjectsScreen extends StatefulWidget {
   const SubjectsScreen({super.key});
@@ -106,11 +107,65 @@ class _SubjectsScreenState extends State<SubjectsScreen> {
     }
   }
 
+  Future<void> _showLinkedTasksWarning(
+    BuildContext context,
+    Subject subject,
+    int linkedTaskCount,
+  ) async {
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          backgroundColor: AppColors.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+          ),
+          icon: const Icon(
+            Icons.warning_amber_rounded,
+            color: AppColors.warning,
+            size: 40,
+          ),
+          title: const Text(
+            'Cannot Delete Subject',
+            textAlign: TextAlign.center,
+          ),
+          content: Text(
+            '"${subject.name}" is linked to '
+            '$linkedTaskCount '
+            '${linkedTaskCount == 1 ? 'academic task' : 'academic tasks'}.\n\n'
+            'Please delete or reassign the associated tasks '
+            'before deleting this subject.',
+            textAlign: TextAlign.center,
+          ),
+          actionsAlignment: MainAxisAlignment.center,
+          actions: [
+            FilledButton(
+              onPressed: () {
+                Navigator.of(dialogContext).pop();
+              },
+              child: const Text('OK'),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
   Future<void> _confirmDeleteSubject(
     BuildContext context,
     Subject subject,
   ) async {
     final controller = context.read<SubjectController>();
+
+    final taskController = context.read<AcademicTaskController>();
+
+    final linkedTaskCount = taskController.countTasksBySubject(subject.id);
+
+    if (linkedTaskCount > 0) {
+      await _showLinkedTasksWarning(context, subject, linkedTaskCount);
+
+      return;
+    }
 
     final confirmed = await showDialog<bool>(
       context: context,
@@ -158,7 +213,20 @@ class _SubjectsScreenState extends State<SubjectsScreen> {
       return;
     }
 
-    final success = controller.deleteSubject(subject.id);
+    final updatedLinkedTaskCount = taskController.countTasksBySubject(
+      subject.id,
+    );
+
+    if (updatedLinkedTaskCount > 0) {
+      await _showLinkedTasksWarning(context, subject, updatedLinkedTaskCount);
+
+      return;
+    }
+
+    final success = controller.deleteSubject(
+      subject.id,
+      hasLinkedTasks: taskController.hasTasksForSubject,
+    );
 
     if (success) {
       _showMessage(context, 'Subject deleted successfully.');

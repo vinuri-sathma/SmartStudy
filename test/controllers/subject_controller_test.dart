@@ -189,7 +189,7 @@ void main() {
         id: controller.subjects.first.id,
         name: '',
         difficulty: SubjectDifficulty.medium,
-        colorValue: 0xFF2563EB,
+        colorValue: 0xFF15803D,
       );
 
       expect(result, isFalse);
@@ -242,6 +242,71 @@ void main() {
       expect(() => controller.subjects.clear(), throwsUnsupportedError);
 
       expect(controller.totalSubjects, 1);
+    });
+
+    test('TC156 - Block deletion when subject has linked tasks', () {
+      addTestSubject();
+
+      final subject = controller.subjects.first;
+
+      final result = controller.deleteSubject(
+        subject.id,
+        hasLinkedTasks: (id) => id == subject.id,
+      );
+
+      expect(result, isFalse);
+      expect(controller.totalSubjects, 1);
+      expect(controller.getSubjectById(subject.id), subject);
+    });
+
+    test('TC157 - Allow deletion when subject has no linked tasks', () {
+      addTestSubject();
+
+      final id = controller.subjects.first.id;
+
+      final result = controller.deleteSubject(id, hasLinkedTasks: (_) => false);
+
+      expect(result, isTrue);
+      expect(controller.totalSubjects, 0);
+      expect(controller.getSubjectById(id), isNull);
+    });
+
+    test('TC158 - Do not notify listeners when deletion is blocked', () {
+      addTestSubject();
+
+      int notificationCount = 0;
+
+      controller.addListener(() {
+        notificationCount++;
+      });
+
+      final result = controller.deleteSubject(
+        controller.subjects.first.id,
+        hasLinkedTasks: (_) => true,
+      );
+
+      expect(result, isFalse);
+      expect(notificationCount, 0);
+      expect(controller.totalSubjects, 1);
+    });
+
+    test('TC159 - Notify listeners after successful protected deletion', () {
+      addTestSubject();
+
+      int notificationCount = 0;
+
+      controller.addListener(() {
+        notificationCount++;
+      });
+
+      final result = controller.deleteSubject(
+        controller.subjects.first.id,
+        hasLinkedTasks: (_) => false,
+      );
+
+      expect(result, isTrue);
+      expect(notificationCount, 1);
+      expect(controller.totalSubjects, 0);
     });
   });
 }

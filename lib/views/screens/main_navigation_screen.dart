@@ -2,11 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../../core/constants/app_colors.dart';
 import 'dashboard_screen.dart';
-
-import 'package:provider/provider.dart';
-
-import '../../controllers/subject_controller.dart';
 import 'subjects_screen.dart';
+import 'academic_tasks_screen.dart';
 
 class MainNavigationScreen extends StatefulWidget {
   const MainNavigationScreen({super.key});
@@ -20,11 +17,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
 
   final List<Widget> _screens = [
     const DashboardScreen(),
-    ChangeNotifierProvider(
-      create: (_) => SubjectController(),
-      child: const SubjectsScreen(),
-    ),
-    const _PlaceholderScreen(title: 'Academic Tasks'),
+    const SubjectsScreen(),
+    const AcademicTasksScreen(),
     const _PlaceholderScreen(title: 'Study Schedule'),
     const _PlaceholderScreen(title: 'Smart Study Planner'),
   ];

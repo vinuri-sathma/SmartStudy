@@ -106,10 +106,17 @@ class SubjectController extends ChangeNotifier {
     return true;
   }
 
-  bool deleteSubject(String id) {
+  bool deleteSubject(
+    String id, {
+    bool Function(String subjectId)? hasLinkedTasks,
+  }) {
     final index = _subjects.indexWhere((subject) => subject.id == id);
 
     if (index == -1) {
+      return false;
+    }
+
+    if (hasLinkedTasks?.call(id) == true) {
       return false;
     }
 
