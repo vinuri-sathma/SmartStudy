@@ -2,12 +2,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:smartstudy/controllers/academic_task_controller.dart';
+import 'package:smartstudy/controllers/smart_planner_controller.dart';
+import 'package:smartstudy/controllers/study_preferences_controller.dart';
 import 'package:smartstudy/controllers/study_session_controller.dart';
 import 'package:smartstudy/controllers/subject_controller.dart';
 import 'package:smartstudy/core/constants/app_colors.dart';
 import 'package:smartstudy/core/theme/app_theme.dart';
 import 'package:smartstudy/views/screens/dashboard_screen.dart';
 import 'package:smartstudy/views/screens/main_navigation_screen.dart';
+import 'package:smartstudy/views/screens/smart_planner_screen.dart';
 import 'package:smartstudy/views/widgets/dashboard_summary_card.dart';
 import 'package:smartstudy/views/widgets/quick_action_card.dart';
 import 'package:smartstudy/views/widgets/smart_task_card.dart';
@@ -21,6 +24,14 @@ Widget buildTestApp(Widget child) {
       ChangeNotifierProvider(
         create: (context) =>
             StudySessionController(context.read<AcademicTaskController>()),
+      ),
+      ChangeNotifierProvider(create: (_) => StudyPreferencesController()),
+      ChangeNotifierProvider(
+        create: (context) => SmartPlannerController(
+          context.read<AcademicTaskController>(),
+          context.read<StudySessionController>(),
+          context.read<StudyPreferencesController>(),
+        ),
       ),
     ],
     child: MaterialApp(theme: AppTheme.lightTheme, home: child),
@@ -200,8 +211,8 @@ void main() {
       expect(find.text('3 days left'), findsOneWidget);
 
       await tester.tap(find.text('Database Assignment'));
-      await tester.pump();
 
+      await tester.pump();
 
       expect(cardPressed, isTrue);
     });
@@ -229,6 +240,12 @@ void main() {
 
         expect(find.text(entry.value), findsWidgets);
       }
+
+      expect(find.byType(SmartPlannerScreen), findsOneWidget);
+
+      expect(find.text('Planning Overview'), findsOneWidget);
+
+      expect(find.text('This screen is under development.'), findsNothing);
 
       await tester.tap(
         find.descendant(

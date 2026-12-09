@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/constants/app_colors.dart';
 import 'academic_tasks_screen.dart';
 import 'dashboard_screen.dart';
+import 'smart_planner_screen.dart';
 import 'study_schedule_screen.dart';
 import 'subjects_screen.dart';
 
@@ -21,7 +22,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     const SubjectsScreen(),
     const AcademicTasksScreen(),
     const StudyScheduleScreen(),
-    const _PlaceholderScreen(title: 'Smart Study Planner'),
+    const SmartPlannerScreen(),
   ];
 
   void _onDestinationSelected(int index) {
@@ -84,50 +85,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
             label: 'Planner',
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _PlaceholderScreen extends StatelessWidget {
-  final String title;
-
-  const _PlaceholderScreen({required this.title});
-
-  @override
-  Widget build(BuildContext context) {
-    final textTheme = Theme.of(context).textTheme;
-
-    return Scaffold(
-      appBar: AppBar(title: Text(title)),
-      body: SafeArea(
-        child: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(
-                  Icons.construction_rounded,
-                  size: 56,
-                  color: AppColors.primary,
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  title,
-                  style: textTheme.headlineMedium,
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  'This screen is under development.',
-                  style: textTheme.bodyMedium,
-                  textAlign: TextAlign.center,
-                ),
-              ],
-            ),
-          ),
-        ),
       ),
     );
   }
