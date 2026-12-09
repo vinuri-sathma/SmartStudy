@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:smartstudy/controllers/academic_task_controller.dart';
+import 'package:smartstudy/controllers/auth_controller.dart';
 import 'package:smartstudy/controllers/smart_planner_controller.dart';
 import 'package:smartstudy/controllers/study_preferences_controller.dart';
 import 'package:smartstudy/controllers/study_session_controller.dart';
@@ -22,9 +23,23 @@ import 'package:smartstudy/views/widgets/quick_action_card.dart';
 import 'package:smartstudy/views/widgets/smart_task_card.dart';
 import 'package:smartstudy/views/widgets/upcoming_deadline_card.dart';
 
+import 'helpers/fake_auth_service.dart';
+
 final testNow = DateTime(2026, 12, 9, 8);
 
 class DashboardTestData {
+  final FakeAuthService authService = FakeAuthService(
+    initialUser: FakeAuthUser(
+      uid: 'dashboard_test_user',
+      email: 'dashboard@example.com',
+      displayName: 'Test Student',
+    ),
+  );
+
+  late final AuthController authController = AuthController(
+    authService: authService,
+  );
+
   final SubjectController subjectController = SubjectController(
     loadSampleData: false,
   );
@@ -119,6 +134,7 @@ class DashboardTestData {
   Widget buildApp(Widget child) {
     return MultiProvider(
       providers: [
+        ChangeNotifierProvider<AuthController>.value(value: authController),
         ChangeNotifierProvider.value(value: subjectController),
         ChangeNotifierProvider.value(value: taskController),
         ChangeNotifierProvider.value(value: sessionController),
@@ -129,12 +145,15 @@ class DashboardTestData {
     );
   }
 
-  void dispose() {
+  Future<void> dispose() async {
     plannerController.dispose();
     preferencesController.dispose();
     sessionController.dispose();
     taskController.dispose();
     subjectController.dispose();
+    authController.dispose();
+
+    await authService.dispose();
   }
 }
 
@@ -172,12 +191,13 @@ void main() {
       await withClock(Clock.fixed(testNow), () async {
         final data = DashboardTestData();
 
+        addTearDown(data.dispose);
+
         try {
           await body(tester, data);
         } finally {
           await tester.pumpWidget(const SizedBox.shrink());
-
-          data.dispose();
+          await tester.pump();
         }
       });
     });
@@ -221,7 +241,7 @@ void main() {
       await tester.pumpWidget(data.buildApp(const DashboardScreen()));
 
       expect(find.text('SmartStudy'), findsOneWidget);
-      expect(find.text('Hello, Student!'), findsOneWidget);
+      expect(find.text('Hello, Test Student!'), findsOneWidget);
       expect(find.byTooltip('Settings'), findsOneWidget);
     });
 
@@ -232,9 +252,7 @@ void main() {
       await tester.pumpWidget(data.buildApp(const DashboardScreen()));
 
       expect(find.text('Your Study Progress'), findsOneWidget);
-
       expect(find.text('0%'), findsOneWidget);
-
       expect(find.text('0 of 0 tasks completed'), findsOneWidget);
 
       final indicator = tester.widget<LinearProgressIndicator>(
@@ -258,7 +276,6 @@ void main() {
       await tester.pumpWidget(data.buildApp(const DashboardScreen()));
 
       expect(find.byType(DashboardSummaryCard), findsNWidgets(4));
-
       expect(summaryValues(tester), ['2', '3', '1', '2']);
     });
 
@@ -291,7 +308,6 @@ void main() {
         await tester.pumpWidget(buildTaskCard(priorityScore: entry.key));
 
         expect(find.text(entry.value), findsOneWidget);
-
         expect(find.text('${entry.key}/100'), findsOneWidget);
 
         final indicator = tester.widget<LinearProgressIndicator>(
@@ -373,15 +389,11 @@ void main() {
 
       expect(find.text('DEC'), findsOneWidget);
       expect(find.text('02'), findsOneWidget);
-
       expect(find.text('Database Assignment'), findsOneWidget);
-
       expect(find.text('Database Management'), findsOneWidget);
-
       expect(find.text('3 days left'), findsOneWidget);
 
       await tester.tap(find.text('Database Assignment'));
-
       await tester.pump();
 
       expect(cardPressed, isTrue);
@@ -415,9 +427,7 @@ void main() {
       }
 
       expect(find.byType(SmartPlannerScreen), findsOneWidget);
-
       expect(find.text('Planning Overview'), findsOneWidget);
-
       expect(find.text('This screen is under development.'), findsNothing);
 
       await tester.tap(
@@ -429,7 +439,7 @@ void main() {
 
       await tester.pumpAndSettle();
 
-      expect(find.text('Hello, Student!'), findsOneWidget);
+      expect(find.text('Hello, Test Student!'), findsOneWidget);
     });
 
     dashboardTest('TC758 - Displays appropriate empty states', (
@@ -439,13 +449,9 @@ void main() {
       await tester.pumpWidget(data.buildApp(const DashboardScreen()));
 
       expect(summaryValues(tester), ['0', '0', '0', '0']);
-
       expect(find.text('No high priority tasks'), findsOneWidget);
-
       expect(find.text('No upcoming deadlines'), findsOneWidget);
-
       expect(find.byType(SmartTaskCard), findsNothing);
-
       expect(find.byType(UpcomingDeadlineCard), findsNothing);
     });
 
@@ -461,7 +467,6 @@ void main() {
       await tester.pumpWidget(data.buildApp(const DashboardScreen()));
 
       expect(find.text('50%'), findsOneWidget);
-
       expect(find.text('2 of 4 tasks completed'), findsOneWidget);
 
       final indicator = tester.widget<LinearProgressIndicator>(
@@ -522,7 +527,6 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(summaryValues(tester), ['1', '1', '1', '0']);
-
       expect(find.text('100%'), findsOneWidget);
 
       expect(data.taskController.deleteTask(task.id), isTrue);
@@ -530,7 +534,6 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(summaryValues(tester), ['1', '0', '0', '0']);
-
       expect(find.text('0%'), findsOneWidget);
     });
 
@@ -548,7 +551,6 @@ void main() {
       data.addTask(title: 'Second Priority', difficulty: TaskDifficulty.medium);
 
       data.addTask(title: 'First Priority');
-
       data.addTask(title: 'Completed Priority', completed: true);
 
       await tester.pumpWidget(data.buildApp(const DashboardScreen()));
@@ -574,7 +576,6 @@ void main() {
       await tester.pumpWidget(data.buildApp(const DashboardScreen()));
 
       expect(highPriorityCards(tester).length, 3);
-
       expect(find.text('View all tasks'), findsOneWidget);
     });
 
@@ -745,6 +746,8 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(SettingsScreen), findsOneWidget);
+      expect(find.text('Test Student'), findsOneWidget);
+      expect(find.text('dashboard@example.com'), findsOneWidget);
     });
 
     dashboardTest('TC771 - Dashboard task actions use actual data', (
@@ -785,9 +788,7 @@ void main() {
       );
 
       expect(data.taskController.getTaskById(task.id)!.isCompleted, isTrue);
-
       expect(find.text('100%'), findsOneWidget);
-
       expect(find.byType(SmartTaskCard), findsNothing);
     });
 
@@ -796,7 +797,6 @@ void main() {
       data,
     ) async {
       final linkedTask = data.addTask(title: 'Linked Task');
-
       final removableTask = data.addTask(title: 'Removable Task');
 
       data.addSession(linkedTask);
@@ -848,9 +848,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(data.taskController.getTaskById(removableTask.id), isNull);
-
       expect(data.taskController.getTaskById(linkedTask.id), isNotNull);
-
       expect(data.taskController.totalTasks, 1);
       expect(data.sessionController.totalSessions, 1);
     });

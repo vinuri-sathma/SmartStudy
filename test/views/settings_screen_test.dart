@@ -1,19 +1,37 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
+import 'package:smartstudy/controllers/auth_controller.dart';
 import 'package:smartstudy/controllers/study_preferences_controller.dart';
 import 'package:smartstudy/core/theme/app_theme.dart';
 import 'package:smartstudy/views/screens/settings_screen.dart';
 
+import '../helpers/fake_auth_service.dart';
+
 void main() {
   late StudyPreferencesController controller;
+  late FakeAuthService authService;
+  late AuthController authController;
 
   setUp(() {
     controller = StudyPreferencesController();
+
+    authService = FakeAuthService(
+      initialUser: FakeAuthUser(
+        uid: 'settings_test_user',
+        email: 'student@example.com',
+        displayName: 'Test Student',
+      ),
+    );
+
+    authController = AuthController(authService: authService);
   });
 
-  tearDown(() {
+  tearDown(() async {
     controller.dispose();
+    authController.dispose();
+
+    await authService.dispose();
   });
 
   Future<void> pumpSettingsScreen(WidgetTester tester) async {
@@ -24,8 +42,13 @@ void main() {
     });
 
     await tester.pumpWidget(
-      ChangeNotifierProvider<StudyPreferencesController>.value(
-        value: controller,
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider<StudyPreferencesController>.value(
+            value: controller,
+          ),
+          ChangeNotifierProvider<AuthController>.value(value: authController),
+        ],
         child: MaterialApp(
           theme: AppTheme.lightTheme,
           home: const SettingsScreen(),
@@ -52,6 +75,13 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  Finder dialogAction(String label) {
+    return find.descendant(
+      of: find.byType(AlertDialog),
+      matching: find.text(label),
+    );
+  }
+
   group('Settings Screen Widget Tests', () {
     testWidgets('TC635 - Displays Settings screen title', (tester) async {
       await pumpSettingsScreen(tester);
@@ -59,10 +89,13 @@ void main() {
       expect(find.text('Settings'), findsOneWidget);
     });
 
-    testWidgets('TC636 - Displays student profile', (tester) async {
+    testWidgets('TC636 - Displays authenticated student profile', (
+      tester,
+    ) async {
       await pumpSettingsScreen(tester);
 
-      expect(find.text('Student'), findsOneWidget);
+      expect(find.text('Test Student'), findsOneWidget);
+      expect(find.text('student@example.com'), findsOneWidget);
     });
 
     testWidgets('TC637 - Displays study preferences section', (tester) async {
@@ -121,7 +154,6 @@ void main() {
       await tapVisible(tester, find.text('Mon'));
 
       expect(controller.isDayAvailable(DateTime.monday), isTrue);
-
       expect(controller.totalAvailableDays, 1);
     });
 
@@ -161,7 +193,6 @@ void main() {
       await tapVisible(tester, find.byTooltip('Add time slot'));
 
       expect(find.text('Add Time Slot'), findsWidgets);
-
       expect(find.byType(Form), findsOneWidget);
     });
 
@@ -185,6 +216,7 @@ void main() {
 
       expect(find.text('Monday'), findsOneWidget);
       expect(find.text('Active'), findsOneWidget);
+
       expect(
         find.byKey(ValueKey(controller.timeSlots.first.id)),
         findsOneWidget,
@@ -227,7 +259,6 @@ void main() {
       await tapVisible(tester, find.text('Save Preferences'));
 
       expect(controller.hasUnsavedChanges, isFalse);
-
       expect(controller.savedPreferences.totalWeeklyStudyMinutes, 120);
     });
 
@@ -294,23 +325,27 @@ void main() {
     ) async {
       await pumpSettingsScreen(tester);
 
-      expect(find.text('Backend not connected'), findsOneWidget);
+      expect(find.text('Data synchronization not connected'), findsOneWidget);
     });
 
     testWidgets('TC658 - Displays logout button', (tester) async {
       await pumpSettingsScreen(tester);
 
       expect(find.text('Logout'), findsOneWidget);
+      expect(authController.isAuthenticated, isTrue);
     });
 
-    testWidgets('TC659 - Displays authentication placeholder message', (
-      tester,
-    ) async {
+    testWidgets('TC659 - Displays logout confirmation dialog', (tester) async {
       await pumpSettingsScreen(tester);
 
       await tapVisible(tester, find.text('Logout'));
 
-      expect(find.text('Authentication is not connected yet.'), findsOneWidget);
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(dialogAction('Cancel'), findsOneWidget);
+      expect(dialogAction('Logout'), findsOneWidget);
+
+      expect(authController.isAuthenticated, isTrue);
+      expect(authService.logoutCallCount, 0);
     });
 
     testWidgets('TC660 - Renders settings without framework errors', (
@@ -321,6 +356,69 @@ void main() {
       await pumpSettingsScreen(tester);
 
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Cancelling logout preserves authenticated session', (
+      tester,
+    ) async {
+      await pumpSettingsScreen(tester);
+
+      await tapVisible(tester, find.text('Logout'));
+
+      await tapVisible(tester, dialogAction('Cancel'));
+
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(authController.isAuthenticated, isTrue);
+      expect(authController.userId, 'settings_test_user');
+      expect(authService.logoutCallCount, 0);
+    });
+
+    testWidgets('Confirming logout signs out authenticated user', (
+      tester,
+    ) async {
+      await pumpSettingsScreen(tester);
+
+      await tapVisible(tester, find.text('Logout'));
+
+      await tapVisible(tester, dialogAction('Logout'));
+
+      expect(authService.logoutCallCount, 1);
+      expect(authController.isAuthenticated, isFalse);
+      expect(authController.currentUser, isNull);
+      expect(authService.currentUser, isNull);
+      expect(find.byType(AlertDialog), findsNothing);
+    });
+
+    testWidgets('Logout warns about unsaved study preferences', (tester) async {
+      addMondaySlot();
+
+      await pumpSettingsScreen(tester);
+
+      await tapVisible(tester, find.text('Logout'));
+
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(dialogAction('Discard and Logout'), findsOneWidget);
+
+      expect(controller.hasUnsavedChanges, isTrue);
+      expect(authService.logoutCallCount, 0);
+    });
+
+    testWidgets('Cancelling logout preserves unsaved preferences', (
+      tester,
+    ) async {
+      addMondaySlot();
+
+      await pumpSettingsScreen(tester);
+
+      await tapVisible(tester, find.text('Logout'));
+
+      await tapVisible(tester, dialogAction('Cancel'));
+
+      expect(authController.isAuthenticated, isTrue);
+      expect(controller.hasUnsavedChanges, isTrue);
+      expect(controller.timeSlots.length, 1);
+      expect(controller.totalWeeklyStudyMinutes, 120);
+      expect(authService.logoutCallCount, 0);
     });
   });
 }

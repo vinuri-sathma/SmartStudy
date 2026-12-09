@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "605872332437",
+    "project_id": "smartstudy-83b45",
+    "storage_bucket": "smartstudy-83b45.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:605872332437:android:ef95cd2fdfe6d4855fc59c",
+        "android_client_info": {
+          "package_name": "com.example.smartstudy"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDpOW6CKh4SvG8nHs7Z0EQg1GF8JnFvz7Q"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

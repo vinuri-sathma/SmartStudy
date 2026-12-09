@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../controllers/auth_controller.dart';
 import '../../controllers/study_preferences_controller.dart';
 import '../../core/constants/app_colors.dart';
 import '../../models/study_time_slot.dart';
@@ -177,9 +178,10 @@ class SettingsScreen extends StatelessWidget {
       return;
     }
 
+    final authController = context.read<AuthController>();
     final controller = context.read<StudyPreferencesController>();
 
-    if (!controller.hasUnsavedChanges) {
+    if (authController.isLoading || !controller.hasUnsavedChanges) {
       return;
     }
 
@@ -215,6 +217,90 @@ class SettingsScreen extends StatelessWidget {
     Navigator.of(context).pop();
   }
 
+  Future<void> _confirmLogout(BuildContext context) async {
+    final authController = context.read<AuthController>();
+    final preferencesController = context.read<StudyPreferencesController>();
+
+    if (authController.isLoading || !authController.isAuthenticated) {
+      return;
+    }
+
+    final hasUnsavedChanges = preferencesController.hasUnsavedChanges;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          title: const Text('Logout?'),
+          content: Text(
+            hasUnsavedChanges
+                ? 'You have unsaved study preferences. '
+                      'These changes will be lost if you log out. '
+                      'Study data is currently stored only for this '
+                      'app session.'
+                : 'Are you sure you want to log out of SmartStudy? '
+                      'Study data is currently stored only for this '
+                      'app session.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Cancel'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              style: TextButton.styleFrom(foregroundColor: AppColors.error),
+              child: Text(hasUnsavedChanges ? 'Discard and Logout' : 'Logout'),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (!context.mounted || confirmed != true) {
+      return;
+    }
+
+    final navigator = Navigator.of(context, rootNavigator: true);
+    final messenger = ScaffoldMessenger.of(context);
+
+    final success = await authController.logout();
+
+    if (success) {
+      if (navigator.mounted) {
+        navigator.popUntil((route) => route.isFirst);
+      }
+
+      if (messenger.mounted) {
+        messenger.hideCurrentSnackBar();
+
+        messenger.showSnackBar(
+          const SnackBar(
+            content: Text('Logged out successfully.'),
+            backgroundColor: AppColors.success,
+          ),
+        );
+      }
+
+      return;
+    }
+
+    if (!context.mounted) {
+      return;
+    }
+
+    messenger.hideCurrentSnackBar();
+
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          authController.errorMessage ?? 'Logout failed. Please try again.',
+        ),
+        backgroundColor: AppColors.error,
+      ),
+    );
+  }
+
   Widget _buildSectionContainer({required Widget child}) {
     return Container(
       width: double.infinity,
@@ -228,7 +314,10 @@ class SettingsScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildProfileSection(BuildContext context) {
+  Widget _buildProfileSection(
+    BuildContext context,
+    AuthController authController,
+  ) {
     final textTheme = Theme.of(context).textTheme;
 
     return _buildSectionContainer(
@@ -252,9 +341,9 @@ class SettingsScreen extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Student', style: textTheme.titleMedium),
+                Text(authController.userName, style: textTheme.titleMedium),
                 const SizedBox(height: 4),
-                Text('Profile not connected', style: textTheme.bodySmall),
+                Text(authController.userEmail, style: textTheme.bodySmall),
               ],
             ),
           ),
@@ -397,7 +486,7 @@ class SettingsScreen extends StatelessWidget {
               Expanded(
                 child: Text(
                   '${_formatTime(context, slot.startMinutes)}'
-                  ' – '
+                  ' - '
                   '${_formatTime(context, slot.endMinutes)}',
                   style: textTheme.bodyMedium,
                 ),
@@ -543,7 +632,10 @@ class SettingsScreen extends StatelessWidget {
               children: [
                 Text('Sync Status', style: textTheme.titleMedium),
                 const SizedBox(height: 4),
-                Text('Backend not connected', style: textTheme.bodySmall),
+                Text(
+                  'Data synchronization not connected',
+                  style: textTheme.bodySmall,
+                ),
               ],
             ),
           ),
@@ -555,116 +647,129 @@ class SettingsScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final controller = context.watch<StudyPreferencesController>();
+    final authController = context.watch<AuthController>();
 
     final textTheme = Theme.of(context).textTheme;
+    final isLoading = authController.isLoading;
 
     return PopScope<Object?>(
-      canPop: !controller.hasUnsavedChanges,
+      canPop: !controller.hasUnsavedChanges && !isLoading,
       onPopInvokedWithResult: (didPop, result) {
         _handleBackNavigation(context, didPop);
       },
       child: Scaffold(
-        appBar: AppBar(title: const Text('Settings')),
+        appBar: AppBar(
+          title: const Text('Settings'),
+          automaticallyImplyLeading: !isLoading,
+        ),
         body: SafeArea(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Manage your profile and study preferences.',
-                  style: textTheme.bodyMedium?.copyWith(
-                    color: AppColors.textSecondary,
+          child: AbsorbPointer(
+            absorbing: isLoading,
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Manage your profile and study preferences.',
+                    style: textTheme.bodyMedium?.copyWith(
+                      color: AppColors.textSecondary,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 20),
-                _buildProfileSection(context),
-                const SizedBox(height: 24),
-                Text('Study Preferences', style: textTheme.titleLarge),
-                const SizedBox(height: 12),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _buildSummaryCard(
-                      context,
-                      'Available Days',
-                      '${controller.totalAvailableDays}',
-                    ),
-                    const SizedBox(width: 10),
-                    _buildSummaryCard(
-                      context,
-                      'Weekly Study Time',
-                      _formatDuration(controller.totalWeeklyStudyMinutes),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                _buildAvailableDays(context, controller),
-                const SizedBox(height: 16),
-                _buildAvailableTimeSlots(context, controller),
-                const SizedBox(height: 16),
-                if (controller.hasUnsavedChanges) ...[
+                  const SizedBox(height: 20),
+                  _buildProfileSection(context, authController),
+                  const SizedBox(height: 24),
+                  Text('Study Preferences', style: textTheme.titleLarge),
+                  const SizedBox(height: 12),
                   Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Icon(
-                        Icons.info_outline,
-                        size: 18,
-                        color: AppColors.warning,
+                      _buildSummaryCard(
+                        context,
+                        'Available Days',
+                        '${controller.totalAvailableDays}',
                       ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          'You have unsaved changes.',
-                          style: textTheme.bodySmall?.copyWith(
-                            color: AppColors.warning,
-                          ),
-                        ),
+                      const SizedBox(width: 10),
+                      _buildSummaryCard(
+                        context,
+                        'Weekly Study Time',
+                        _formatDuration(controller.totalWeeklyStudyMinutes),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 12),
-                ],
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton(
-                    onPressed: controller.hasUnsavedChanges
-                        ? () => _savePreferences(context)
-                        : null,
-                    child: const Text('Save Preferences'),
-                  ),
-                ),
-                if (controller.hasUnsavedChanges)
+                  const SizedBox(height: 16),
+                  _buildAvailableDays(context, controller),
+                  const SizedBox(height: 16),
+                  _buildAvailableTimeSlots(context, controller),
+                  const SizedBox(height: 16),
+                  if (controller.hasUnsavedChanges) ...[
+                    Row(
+                      children: [
+                        const Icon(
+                          Icons.info_outline,
+                          size: 18,
+                          color: AppColors.warning,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'You have unsaved changes.',
+                            style: textTheme.bodySmall?.copyWith(
+                              color: AppColors.warning,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                  ],
                   SizedBox(
                     width: double.infinity,
-                    child: TextButton(
-                      onPressed: () => _confirmDiscardChanges(context),
-                      child: const Text('Discard Changes'),
+                    child: FilledButton(
+                      onPressed: controller.hasUnsavedChanges && !isLoading
+                          ? () => _savePreferences(context)
+                          : null,
+                      child: const Text('Save Preferences'),
                     ),
                   ),
-                const SizedBox(height: 24),
-                Text('Data & Synchronization', style: textTheme.titleLarge),
-                const SizedBox(height: 12),
-                _buildSynchronizationSection(context),
-                const SizedBox(height: 24),
-                SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton.icon(
-                    onPressed: () {
-                      _showMessage(
-                        context,
-                        'Authentication is not connected yet.',
-                      );
-                    },
-                    icon: const Icon(Icons.logout_rounded),
-                    label: const Text('Logout'),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: AppColors.error,
-                      side: const BorderSide(color: AppColors.border),
+                  if (controller.hasUnsavedChanges)
+                    SizedBox(
+                      width: double.infinity,
+                      child: TextButton(
+                        onPressed: isLoading
+                            ? null
+                            : () => _confirmDiscardChanges(context),
+                        child: const Text('Discard Changes'),
+                      ),
+                    ),
+                  const SizedBox(height: 24),
+                  Text('Data & Synchronization', style: textTheme.titleLarge),
+                  const SizedBox(height: 12),
+                  _buildSynchronizationSection(context),
+                  const SizedBox(height: 24),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: isLoading || !authController.isAuthenticated
+                          ? null
+                          : () => _confirmLogout(context),
+                      icon: isLoading
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.logout_rounded),
+                      label: Text(isLoading ? 'Logging Out...' : 'Logout'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.error,
+                        side: const BorderSide(color: AppColors.border),
+                      ),
                     ),
                   ),
-                ),
-                const SizedBox(height: 16),
-              ],
+                  const SizedBox(height: 16),
+                ],
+              ),
             ),
           ),
         ),

@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
 import '../../controllers/academic_task_controller.dart';
+import '../../controllers/auth_controller.dart';
 import '../../controllers/study_session_controller.dart';
 import '../../controllers/subject_controller.dart';
 import '../../core/constants/app_colors.dart';
@@ -253,6 +254,10 @@ class DashboardScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
 
+    final userName = context.select<AuthController, String>(
+      (controller) => controller.userName,
+    );
+
     final subjectController = context.watch<SubjectController>();
 
     final taskController = context.watch<AcademicTaskController>();
@@ -364,7 +369,7 @@ class DashboardScreen extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('Hello, Student!', style: textTheme.headlineLarge),
+              Text('Hello, $userName!', style: textTheme.headlineLarge),
               const SizedBox(height: 6),
               Text(
                 "Let's make today productive.",
