@@ -17,15 +17,30 @@ class MainNavigationScreen extends StatefulWidget {
 class _MainNavigationScreenState extends State<MainNavigationScreen> {
   int _selectedIndex = 0;
 
-  final List<Widget> _screens = [
-    const DashboardScreen(),
-    const SubjectsScreen(),
-    const AcademicTasksScreen(),
-    const StudyScheduleScreen(),
-    const SmartPlannerScreen(),
-  ];
+  late final List<Widget> _screens;
+
+  @override
+  void initState() {
+    super.initState();
+
+    _screens = [
+      DashboardScreen(onNavigate: _onDestinationSelected),
+      const SubjectsScreen(),
+      const AcademicTasksScreen(),
+      const StudyScheduleScreen(),
+      const SmartPlannerScreen(),
+    ];
+  }
 
   void _onDestinationSelected(int index) {
+    if (index < 0 || index >= _screens.length) {
+      return;
+    }
+
+    if (_selectedIndex == index) {
+      return;
+    }
+
     setState(() {
       _selectedIndex = index;
     });

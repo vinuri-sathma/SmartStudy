@@ -25,7 +25,6 @@ class _LoginScreenState extends State<LoginScreen> {
     super.dispose();
   }
 
-  // Temporary login action
   void _handleLogin() {
     if (!_formKey.currentState!.validate()) {
       return;
@@ -58,7 +57,6 @@ class _LoginScreenState extends State<LoginScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    // Application branding
                     Center(
                       child: Container(
                         width: 80,
@@ -74,9 +72,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         ),
                       ),
                     ),
-
                     const SizedBox(height: 16),
-
                     Text(
                       'SmartStudy',
                       textAlign: TextAlign.center,
@@ -84,7 +80,6 @@ class _LoginScreenState extends State<LoginScreen> {
                         color: AppColors.primaryDark,
                       ),
                     ),
-
                     Text(
                       'Plan Smart. Study Better.',
                       textAlign: TextAlign.center,
@@ -92,28 +87,18 @@ class _LoginScreenState extends State<LoginScreen> {
                         color: AppColors.textSecondary,
                       ),
                     ),
-
                     const SizedBox(height: 40),
-
-                    // Welcome section
                     Text('Welcome Back!', style: textTheme.headlineLarge),
-
                     const SizedBox(height: 8),
-
                     Text(
                       'Sign in to continue your study journey.',
                       style: textTheme.bodyMedium?.copyWith(
                         color: AppColors.textSecondary,
                       ),
                     ),
-
                     const SizedBox(height: 28),
-
-                    // Email field
                     Text('Email Address', style: textTheme.titleMedium),
-
                     const SizedBox(height: 8),
-
                     TextFormField(
                       controller: _emailController,
                       keyboardType: TextInputType.emailAddress,
@@ -141,14 +126,9 @@ class _LoginScreenState extends State<LoginScreen> {
                         return null;
                       },
                     ),
-
                     const SizedBox(height: 20),
-
-                    // Password field
                     Text('Password', style: textTheme.titleMedium),
-
                     const SizedBox(height: 8),
-
                     TextFormField(
                       controller: _passwordController,
                       obscureText: _obscurePassword,
@@ -182,37 +162,12 @@ class _LoginScreenState extends State<LoginScreen> {
                       },
                       onFieldSubmitted: (_) => _handleLogin(),
                     ),
-
-                    const SizedBox(height: 8),
-
-                    // Forgot password
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: TextButton(
-                        onPressed: () {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text(
-                                'Password reset is not available yet.',
-                              ),
-                            ),
-                          );
-                        },
-                        child: const Text('Forgot Password?'),
-                      ),
-                    ),
-
-                    const SizedBox(height: 16),
-
-                    // Sign in button
+                    const SizedBox(height: 24),
                     ElevatedButton(
                       onPressed: _handleLogin,
                       child: const Text('Sign In'),
                     ),
-
                     const SizedBox(height: 24),
-
-                    // Registration option
                     Wrap(
                       alignment: WrapAlignment.center,
                       crossAxisAlignment: WrapCrossAlignment.center,
