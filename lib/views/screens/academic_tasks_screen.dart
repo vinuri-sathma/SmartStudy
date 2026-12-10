@@ -245,6 +245,19 @@ class _AcademicTasksScreenState extends State<AcademicTasksScreen> {
       return;
     }
 
+    if (sessionController.isBackendConnected &&
+        (sessionController.isLoading ||
+            !sessionController.hasReceivedSnapshot ||
+            sessionController.hasError)) {
+      _showMessage('Study session data is not available yet.');
+      return;
+    }
+
+    if (controller.getTaskById(task.id) == null) {
+      _showMessage('The selected task no longer exists.');
+      return;
+    }
+
     final linkedSessionCount = sessionController.countSessionsByTask(task.id);
 
     if (linkedSessionCount > 0) {
@@ -291,6 +304,19 @@ class _AcademicTasksScreenState extends State<AcademicTasksScreen> {
 
     if (!_canModify(controller)) {
       _showMessage('Academic task data is not available yet.');
+      return;
+    }
+
+    if (sessionController.isBackendConnected &&
+        (sessionController.isLoading ||
+            !sessionController.hasReceivedSnapshot ||
+            sessionController.hasError)) {
+      _showMessage('Study session data is not available yet.');
+      return;
+    }
+
+    if (controller.getTaskById(task.id) == null) {
+      _showMessage('The selected task no longer exists.');
       return;
     }
 

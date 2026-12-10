@@ -108,7 +108,15 @@ class SmartPlannerController extends ChangeNotifier {
     return end.difference(start).inDays + 1;
   }
 
+  bool get isAcademicDataReady =>
+      (!_taskController.isBackendConnected ||
+          (!_taskController.isLoading &&
+              _taskController.hasReceivedSnapshot &&
+              !_taskController.hasError)) &&
+      _sessionController.canModifySessions;
+
   bool get canGenerate =>
+      isAcademicDataReady &&
       !isBusy &&
       totalPendingTasks > 0 &&
       hasAvailableStudyTime &&
@@ -148,7 +156,8 @@ class SmartPlannerController extends ChangeNotifier {
     );
   }
 
-  bool get canSavePlan => !isBusy && hasGeneratedSessions && !isPlanOutdated;
+  bool get canSavePlan =>
+      isAcademicDataReady && !isBusy && hasGeneratedSessions && !isPlanOutdated;
 
   DateTime _normalizeDate(DateTime date) {
     return DateTime(date.year, date.month, date.day);
@@ -339,6 +348,12 @@ class SmartPlannerController extends ChangeNotifier {
       return false;
     }
 
+    if (!isAcademicDataReady) {
+      _errorMessage = 'Academic or study session data is not available yet.';
+      notifyListeners();
+      return false;
+    }
+
     if (totalPendingTasks == 0) {
       _errorMessage = 'Please add an incomplete academic task first.';
 
@@ -398,6 +413,12 @@ class SmartPlannerController extends ChangeNotifier {
     }
 
     _clearMessages();
+
+    if (!isAcademicDataReady) {
+      _errorMessage = 'Academic or study session data is not available yet.';
+      notifyListeners();
+      return false;
+    }
 
     final plan = _generatedPlan;
 
@@ -459,8 +480,9 @@ class SmartPlannerController extends ChangeNotifier {
 
       _lastSavedSessionCount = plan.totalGeneratedSessions;
 
-      _successMessage =
-          '$_lastSavedSessionCount study session(s) saved successfully.';
+      _successMessage = _sessionController.isBackendConnected
+          ? '$_lastSavedSessionCount study session(s) submitted for synchronization.'
+          : '$_lastSavedSessionCount study session(s) saved successfully.';
 
       _clearPlanData();
 

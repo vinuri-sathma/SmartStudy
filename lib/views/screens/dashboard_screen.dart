@@ -16,6 +16,7 @@ import '../widgets/dashboard_summary_card.dart';
 import '../widgets/quick_action_card.dart';
 import '../widgets/smart_task_card.dart';
 import '../widgets/task_sync_status.dart';
+import '../widgets/study_session_sync_status.dart';
 import '../widgets/upcoming_deadline_card.dart';
 import 'settings_screen.dart';
 
@@ -219,6 +220,14 @@ class DashboardScreen extends StatelessWidget {
     final taskController = context.read<AcademicTaskController>();
     final sessionController = context.read<StudySessionController>();
 
+    if (sessionController.isBackendConnected &&
+        (sessionController.isLoading ||
+            !sessionController.hasReceivedSnapshot ||
+            sessionController.hasError)) {
+      _showMessage(context, 'Study session data is not available yet.');
+      return;
+    }
+
     if (!_canModifyTasks(taskController)) {
       _showMessage(context, 'Academic task data is not available yet.');
       return;
@@ -256,6 +265,14 @@ class DashboardScreen extends StatelessWidget {
     );
 
     if (!context.mounted || confirmed != true) {
+      return;
+    }
+
+    if (sessionController.isBackendConnected &&
+        (sessionController.isLoading ||
+            !sessionController.hasReceivedSnapshot ||
+            sessionController.hasError)) {
+      _showMessage(context, 'Study session data is not available yet.');
       return;
     }
 
@@ -371,6 +388,10 @@ class DashboardScreen extends StatelessWidget {
     final subjectDataAvailable =
         !subjectController.isBackendConnected ||
         subjectController.hasReceivedSnapshot;
+
+    final sessionDataAvailable =
+        !sessionController.isBackendConnected ||
+        sessionController.hasReceivedSnapshot;
 
     final totalSubjects = subjectController.totalSubjects;
     final totalTasks = taskController.totalTasks;
@@ -613,6 +634,10 @@ class DashboardScreen extends StatelessWidget {
               ),
               const SizedBox(height: 24),
               Text('Study Sessions', style: textTheme.titleLarge),
+              if (sessionController.isBackendConnected) ...[
+                const SizedBox(height: 12),
+                StudySessionSyncStatus(controller: sessionController),
+              ],
               const SizedBox(height: 12),
               Container(
                 width: double.infinity,
@@ -628,7 +653,9 @@ class DashboardScreen extends StatelessWidget {
                       child: _sessionSummary(
                         context,
                         'Total',
-                        sessionController.totalSessions,
+                        sessionDataAvailable
+                            ? sessionController.totalSessions
+                            : null,
                         AppColors.primaryDark,
                       ),
                     ),
@@ -636,7 +663,9 @@ class DashboardScreen extends StatelessWidget {
                       child: _sessionSummary(
                         context,
                         'Completed',
-                        sessionController.completedSessions,
+                        sessionDataAvailable
+                            ? sessionController.completedSessions
+                            : null,
                         AppColors.success,
                       ),
                     ),
@@ -644,7 +673,9 @@ class DashboardScreen extends StatelessWidget {
                       child: _sessionSummary(
                         context,
                         'Pending',
-                        sessionController.pendingSessions,
+                        sessionDataAvailable
+                            ? sessionController.pendingSessions
+                            : null,
                         AppColors.warning,
                       ),
                     ),
@@ -784,7 +815,7 @@ class DashboardScreen extends StatelessWidget {
   Widget _sessionSummary(
     BuildContext context,
     String label,
-    int value,
+    int? value,
     Color color,
   ) {
     final textTheme = Theme.of(context).textTheme;
@@ -792,7 +823,7 @@ class DashboardScreen extends StatelessWidget {
     return Column(
       children: [
         Text(
-          '$value',
+          value?.toString() ?? '--',
           style: textTheme.titleLarge?.copyWith(
             color: color,
             fontWeight: FontWeight.w700,

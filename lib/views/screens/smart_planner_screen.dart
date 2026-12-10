@@ -4,6 +4,8 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
 import '../../controllers/smart_planner_controller.dart';
+import '../../controllers/study_session_controller.dart';
+import '../widgets/study_session_sync_status.dart';
 import '../../controllers/subject_controller.dart';
 import '../../core/constants/app_colors.dart';
 import '../../models/academic_task.dart';
@@ -148,6 +150,10 @@ class SmartPlannerScreen extends StatelessWidget {
     );
 
     if (!context.mounted || confirmed != true) {
+      return;
+    }
+
+    if (!identical(plan, controller.generatedPlan) || !controller.canSavePlan) {
       return;
     }
 
@@ -472,7 +478,17 @@ class SmartPlannerScreen extends StatelessWidget {
               ),
             ],
           ),
-          if (controller.totalPendingTasks == 0) ...[
+          if (!controller.isAcademicDataReady) ...[
+            const SizedBox(height: 12),
+            _buildMessage(
+              context: context,
+              message: 'Academic or study session data is not available yet.',
+              color: AppColors.warning,
+              icon: Icons.sync_rounded,
+            ),
+          ],
+          if (controller.isAcademicDataReady &&
+              controller.totalPendingTasks == 0) ...[
             const SizedBox(height: 12),
             _buildMessage(
               context: context,
@@ -842,6 +858,7 @@ class SmartPlannerScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final controller = context.watch<SmartPlannerController>();
     final subjectController = context.watch<SubjectController>();
+    final sessionController = context.watch<StudySessionController>();
 
     return Scaffold(
       appBar: AppBar(
@@ -860,6 +877,10 @@ class SmartPlannerScreen extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              if (sessionController.isBackendConnected) ...[
+                StudySessionSyncStatus(controller: sessionController),
+                const SizedBox(height: 12),
+              ],
               _buildOverview(context, controller),
               const SizedBox(height: 24),
               _buildPlanningPeriod(context, controller),

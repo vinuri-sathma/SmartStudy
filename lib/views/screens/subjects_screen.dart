@@ -190,6 +190,19 @@ class _SubjectsScreenState extends State<SubjectsScreen> {
       return;
     }
 
+    if (taskController.isBackendConnected &&
+        (taskController.isLoading ||
+            !taskController.hasReceivedSnapshot ||
+            taskController.hasError)) {
+      _showMessage(context, 'Academic task data is not available yet.');
+      return;
+    }
+
+    if (controller.getSubjectById(subject.id) == null) {
+      _showMessage(context, 'The selected subject no longer exists.');
+      return;
+    }
+
     final linkedTaskCount = taskController.countTasksBySubject(subject.id);
 
     if (linkedTaskCount > 0) {
@@ -246,6 +259,19 @@ class _SubjectsScreenState extends State<SubjectsScreen> {
 
     if (!_canModify(controller)) {
       _showMessage(context, 'Subject data is not available yet.');
+      return;
+    }
+
+    if (taskController.isBackendConnected &&
+        (taskController.isLoading ||
+            !taskController.hasReceivedSnapshot ||
+            taskController.hasError)) {
+      _showMessage(context, 'Academic task data is not available yet.');
+      return;
+    }
+
+    if (controller.getSubjectById(subject.id) == null) {
+      _showMessage(context, 'The selected subject no longer exists.');
       return;
     }
 

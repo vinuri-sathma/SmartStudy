@@ -7,6 +7,7 @@ import '../../controllers/study_session_controller.dart';
 import '../../controllers/subject_controller.dart';
 import '../../core/constants/app_colors.dart';
 import '../../models/study_session.dart';
+import '../widgets/study_session_sync_status.dart';
 
 class StudySessionFormSheet extends StatefulWidget {
   final StudySessionController sessionController;
@@ -32,6 +33,7 @@ class _StudySessionFormSheetState extends State<StudySessionFormSheet> {
   final _formKey = GlobalKey<FormState>();
 
   late final TextEditingController _notesController;
+  late final Listenable _formListenable;
 
   String? _selectedTaskId;
   late DateTime _studyDate;
@@ -40,11 +42,62 @@ class _StudySessionFormSheetState extends State<StudySessionFormSheet> {
 
   String? _errorMessage;
 
+  bool _isSubmitting = false;
+
   bool get _isEditing => widget.session != null;
+
+  bool get _isSubjectDataReady {
+    final controller = widget.subjectController;
+
+    return !controller.isBackendConnected ||
+        (!controller.isLoading &&
+            controller.hasReceivedSnapshot &&
+            !controller.hasError);
+  }
+
+  bool get _isDataReady {
+    return widget.sessionController.canModifySessions && _isSubjectDataReady;
+  }
+
+  bool get _sessionStillExists {
+    if (!_isEditing) {
+      return true;
+    }
+
+    return widget.sessionController.getSessionById(widget.session!.id) != null;
+  }
+
+  bool get _sessionHasChanged {
+    if (!_isEditing || !widget.sessionController.isBackendConnected) {
+      return false;
+    }
+
+    final originalSession = widget.session!;
+
+    final currentSession = widget.sessionController.getSessionById(
+      originalSession.id,
+    );
+
+    if (currentSession == null) {
+      return false;
+    }
+
+    return currentSession.taskId != originalSession.taskId ||
+        !_isSameDate(currentSession.studyDate, originalSession.studyDate) ||
+        !currentSession.startTime.isAtSameMomentAs(originalSession.startTime) ||
+        !currentSession.endTime.isAtSameMomentAs(originalSession.endTime) ||
+        currentSession.notes != originalSession.notes;
+  }
 
   @override
   void initState() {
     super.initState();
+
+    _formListenable = Listenable.merge([
+      widget.sessionController,
+      widget.taskController,
+      widget.subjectController,
+    ]);
 
     final session = widget.session;
     final now = clock.now();
@@ -61,12 +114,13 @@ class _StudySessionFormSheetState extends State<StudySessionFormSheet> {
     _selectedTaskId = session?.taskId;
 
     _studyDate =
-        session?.studyDate ??
+        session?.studyDate.toLocal() ??
         (selectedDate.isBefore(today) ? today : selectedDate);
 
     if (session != null) {
-      _startTime = TimeOfDay.fromDateTime(session.startTime);
-      _endTime = TimeOfDay.fromDateTime(session.endTime);
+      _startTime = TimeOfDay.fromDateTime(session.startTime.toLocal());
+
+      _endTime = TimeOfDay.fromDateTime(session.endTime.toLocal());
     }
   }
 
@@ -91,10 +145,12 @@ class _StudySessionFormSheetState extends State<StudySessionFormSheet> {
   }
 
   DateTime _resolveDateTime(TimeOfDay time, DateTime? originalDateTime) {
-    if (originalDateTime != null &&
-        _isSameDate(_studyDate, originalDateTime) &&
-        _isSameTime(time, TimeOfDay.fromDateTime(originalDateTime))) {
-      return originalDateTime;
+    final localOriginal = originalDateTime?.toLocal();
+
+    if (localOriginal != null &&
+        _isSameDate(_studyDate, localOriginal) &&
+        _isSameTime(time, TimeOfDay.fromDateTime(localOriginal))) {
+      return localOriginal;
     }
 
     return _combineDateAndTime(_studyDate, time);
@@ -133,7 +189,7 @@ class _StudySessionFormSheetState extends State<StudySessionFormSheet> {
     final now = clock.now();
     final today = DateTime(now.year, now.month, now.day);
 
-    final originalDate = widget.session?.studyDate;
+    final originalDate = widget.session?.studyDate.toLocal();
 
     final firstDate = originalDate != null && originalDate.isBefore(today)
         ? DateTime(originalDate.year, originalDate.month, originalDate.day)
@@ -198,15 +254,38 @@ class _StudySessionFormSheetState extends State<StudySessionFormSheet> {
   void _setError(String message) {
     setState(() {
       _errorMessage = message;
+      _isSubmitting = false;
     });
   }
 
   void _submitForm() {
+    if (_isSubmitting) {
+      return;
+    }
+
     FocusScope.of(context).unfocus();
 
     setState(() {
       _errorMessage = null;
     });
+
+    if (!_isDataReady) {
+      _setError('Study session or academic data is not available yet.');
+      return;
+    }
+
+    if (!_sessionStillExists) {
+      _setError('The selected study session no longer exists.');
+      return;
+    }
+
+    if (_sessionHasChanged) {
+      _setError(
+        'This study session has changed. '
+        'Close the form and reopen the latest session.',
+      );
+      return;
+    }
 
     if (!_formKey.currentState!.validate()) {
       return;
@@ -214,6 +293,18 @@ class _StudySessionFormSheetState extends State<StudySessionFormSheet> {
 
     if (_selectedTaskId == null) {
       _setError('Please select an academic task.');
+      return;
+    }
+
+    final selectedTask = widget.taskController.getTaskById(_selectedTaskId!);
+
+    if (selectedTask == null) {
+      _setError('Please select a valid academic task.');
+      return;
+    }
+
+    if (selectedTask.isCompleted && selectedTask.id != widget.session?.taskId) {
+      _setError('Cannot schedule a session for a completed task.');
       return;
     }
 
@@ -247,6 +338,10 @@ class _StudySessionFormSheetState extends State<StudySessionFormSheet> {
       return;
     }
 
+    setState(() {
+      _isSubmitting = true;
+    });
+
     final bool success;
 
     if (_isEditing) {
@@ -270,9 +365,10 @@ class _StudySessionFormSheetState extends State<StudySessionFormSheet> {
 
     if (!success) {
       _setError(
-        _isEditing
-            ? 'Unable to update the study session.'
-            : 'Unable to add the study session.',
+        widget.sessionController.errorMessage ??
+            (_isEditing
+                ? 'Unable to update the study session.'
+                : 'Unable to add the study session.'),
       );
       return;
     }
@@ -371,8 +467,48 @@ class _StudySessionFormSheetState extends State<StudySessionFormSheet> {
     );
   }
 
+  Widget _buildDatabaseNotice() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppColors.primaryLight,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(
+            Icons.cloud_upload_outlined,
+            color: AppColors.primaryDark,
+            size: 20,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'Changes will be submitted for synchronization. '
+              'If the device is offline, changes can remain '
+              'pending until the connection is restored.',
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: AppColors.primaryDark),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: _formListenable,
+      builder: (context, child) {
+        return _buildForm(context);
+      },
+    );
+  }
+
+  Widget _buildForm(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
 
     final availableTasks = widget.taskController.tasks
@@ -391,6 +527,13 @@ class _StudySessionFormSheetState extends State<StudySessionFormSheet> {
         availableTasks.any((task) => task.id == _selectedTaskId)
         ? _selectedTaskId
         : null;
+
+    final canSubmit =
+        _isDataReady &&
+        _sessionStillExists &&
+        !_sessionHasChanged &&
+        !_isSubmitting &&
+        availableTasks.isNotEmpty;
 
     return SafeArea(
       child: SingleChildScrollView(
@@ -416,7 +559,9 @@ class _StudySessionFormSheetState extends State<StudySessionFormSheet> {
                   ),
                   IconButton(
                     tooltip: 'Close',
-                    onPressed: () => Navigator.pop(context),
+                    onPressed: _isSubmitting
+                        ? null
+                        : () => Navigator.pop(context),
                     icon: const Icon(Icons.close_rounded),
                   ),
                 ],
@@ -430,14 +575,39 @@ class _StudySessionFormSheetState extends State<StudySessionFormSheet> {
                   color: AppColors.textSecondary,
                 ),
               ),
+              if (widget.sessionController.isBackendConnected) ...[
+                const SizedBox(height: 16),
+                StudySessionSyncStatus(controller: widget.sessionController),
+              ],
+              if (!_isDataReady) ...[
+                const SizedBox(height: 12),
+                _buildErrorMessage(
+                  'Study session or academic data is not '
+                  'available yet. Please wait for synchronization.',
+                ),
+              ] else if (!_sessionStillExists) ...[
+                const SizedBox(height: 12),
+                _buildErrorMessage(
+                  'The selected study session no longer exists.',
+                ),
+              ] else if (_sessionHasChanged) ...[
+                const SizedBox(height: 12),
+                _buildErrorMessage(
+                  'This study session has changed. '
+                  'Close the form and reopen the latest session.',
+                ),
+              ],
               const SizedBox(height: 24),
               if (availableTasks.isEmpty)
                 _buildErrorMessage(
-                  'No available academic tasks. '
-                  'Please create a pending academic task first.',
+                  _isDataReady
+                      ? 'No available academic tasks. '
+                            'Please create a pending academic task first.'
+                      : 'Academic task data is not available yet.',
                 )
               else
                 DropdownButtonFormField<String>(
+                  key: ValueKey(validSelectedTaskId),
                   initialValue: validSelectedTaskId,
                   isExpanded: true,
                   decoration: const InputDecoration(
@@ -451,12 +621,14 @@ class _StudySessionFormSheetState extends State<StudySessionFormSheet> {
                       child: Text(task.title, overflow: TextOverflow.ellipsis),
                     );
                   }).toList(),
-                  onChanged: (value) {
-                    setState(() {
-                      _selectedTaskId = value;
-                      _errorMessage = null;
-                    });
-                  },
+                  onChanged: !_isDataReady || _isSubmitting
+                      ? null
+                      : (value) {
+                          setState(() {
+                            _selectedTaskId = value;
+                            _errorMessage = null;
+                          });
+                        },
                   validator: (value) {
                     if (value == null || value.isEmpty) {
                       return 'Please select an academic task.';
@@ -550,19 +722,34 @@ class _StudySessionFormSheetState extends State<StudySessionFormSheet> {
                 const SizedBox(height: 12),
                 _buildErrorMessage(_errorMessage!),
               ],
+              if (widget.sessionController.isBackendConnected) ...[
+                const SizedBox(height: 12),
+                _buildDatabaseNotice(),
+              ],
               const SizedBox(height: 20),
               SizedBox(
                 width: double.infinity,
                 child: FilledButton(
-                  onPressed: availableTasks.isEmpty ? null : _submitForm,
-                  child: Text(_isEditing ? 'Save Changes' : 'Add Session'),
+                  onPressed: canSubmit ? _submitForm : null,
+                  child: _isSubmitting
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : Text(_isEditing ? 'Save Changes' : 'Add Session'),
                 ),
               ),
               const SizedBox(height: 10),
               SizedBox(
                 width: double.infinity,
                 child: OutlinedButton(
-                  onPressed: () => Navigator.pop(context),
+                  onPressed: _isSubmitting
+                      ? null
+                      : () => Navigator.pop(context),
                   child: const Text('Cancel'),
                 ),
               ),

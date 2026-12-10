@@ -11,6 +11,7 @@ import '../../models/study_session.dart';
 import '../dialogs/study_session_details_sheet.dart';
 import '../dialogs/study_session_form_sheet.dart';
 import '../widgets/study_session_card.dart';
+import '../widgets/study_session_sync_status.dart';
 
 class StudyScheduleScreen extends StatelessWidget {
   const StudyScheduleScreen({super.key});
@@ -38,9 +39,32 @@ class StudyScheduleScreen extends StatelessWidget {
         date.day == now.day;
   }
 
+  bool _canModify(StudySessionController controller) {
+    return !controller.isLoading &&
+        (!controller.isBackendConnected ||
+            (controller.hasReceivedSnapshot && !controller.hasError));
+  }
+
+  bool _canAccessSubjects(SubjectController controller) {
+    return !controller.isBackendConnected ||
+        (!controller.isLoading &&
+            controller.hasReceivedSnapshot &&
+            !controller.hasError);
+  }
+
+  bool _canOpenForm(
+    StudySessionController sessionController,
+    SubjectController subjectController,
+  ) {
+    return sessionController.canModifySessions &&
+        _canAccessSubjects(subjectController);
+  }
+
   void _showMessage(BuildContext context, String message) {
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(message)));
+    final messenger = ScaffoldMessenger.of(context);
+
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _selectDate(BuildContext context) async {
@@ -66,6 +90,14 @@ class StudyScheduleScreen extends StatelessWidget {
     final taskController = context.read<AcademicTaskController>();
     final subjectController = context.read<SubjectController>();
 
+    if (!_canOpenForm(sessionController, subjectController)) {
+      _showMessage(
+        context,
+        'Study session or academic data is not available yet.',
+      );
+      return;
+    }
+
     final success = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
@@ -88,7 +120,12 @@ class StudyScheduleScreen extends StatelessWidget {
       return;
     }
 
-    _showMessage(context, 'Study session added successfully.');
+    _showMessage(
+      context,
+      sessionController.isBackendConnected
+          ? 'Study session creation submitted for synchronization.'
+          : 'Study session added successfully.',
+    );
   }
 
   Future<void> _showEditSessionSheet(
@@ -98,6 +135,21 @@ class StudyScheduleScreen extends StatelessWidget {
     final sessionController = context.read<StudySessionController>();
     final taskController = context.read<AcademicTaskController>();
     final subjectController = context.read<SubjectController>();
+
+    if (!_canOpenForm(sessionController, subjectController)) {
+      _showMessage(
+        context,
+        'Study session or academic data is not available yet.',
+      );
+      return;
+    }
+
+    final currentSession = sessionController.getSessionById(session.id);
+
+    if (currentSession == null) {
+      _showMessage(context, 'The selected study session no longer exists.');
+      return;
+    }
 
     final success = await showModalBottomSheet<bool>(
       context: context,
@@ -112,8 +164,8 @@ class StudyScheduleScreen extends StatelessWidget {
           sessionController: sessionController,
           taskController: taskController,
           subjectController: subjectController,
-          selectedDate: session.studyDate,
-          session: session,
+          selectedDate: currentSession.studyDate,
+          session: currentSession,
         );
       },
     );
@@ -122,14 +174,27 @@ class StudyScheduleScreen extends StatelessWidget {
       return;
     }
 
-    _showMessage(context, 'Study session updated successfully.');
+    _showMessage(
+      context,
+      sessionController.isBackendConnected
+          ? 'Study session update submitted for synchronization.'
+          : 'Study session updated successfully.',
+    );
   }
 
   void _showSessionDetails(BuildContext context, StudySession session) {
+    final sessionController = context.read<StudySessionController>();
     final taskController = context.read<AcademicTaskController>();
     final subjectController = context.read<SubjectController>();
 
-    final task = taskController.getTaskById(session.taskId);
+    final currentSession = sessionController.getSessionById(session.id);
+
+    if (currentSession == null) {
+      _showMessage(context, 'The selected study session no longer exists.');
+      return;
+    }
+
+    final task = taskController.getTaskById(currentSession.taskId);
 
     final subject = task == null
         ? null
@@ -145,9 +210,17 @@ class StudyScheduleScreen extends StatelessWidget {
       ),
       builder: (sheetContext) {
         return StudySessionDetailsSheet(
-          session: session,
-          taskTitle: task?.title ?? 'Unknown Task',
-          subjectName: subject?.name ?? 'Unknown Subject',
+          session: currentSession,
+          taskTitle:
+              task?.title ??
+              (sessionController.isTaskDataReady
+                  ? 'Unknown Task'
+                  : 'Task data unavailable'),
+          subjectName:
+              subject?.name ??
+              (_canAccessSubjects(subjectController)
+                  ? 'Unknown Subject'
+                  : 'Subject data unavailable'),
         );
       },
     );
@@ -156,16 +229,36 @@ class StudyScheduleScreen extends StatelessWidget {
   void _toggleSessionCompletion(BuildContext context, StudySession session) {
     final controller = context.read<StudySessionController>();
 
-    final success = controller.toggleSessionCompletion(session.id);
+    if (!_canModify(controller)) {
+      _showMessage(context, 'Study session data is not available yet.');
+      return;
+    }
 
-    if (success) {
+    final currentSession = controller.getSessionById(session.id);
+
+    if (currentSession == null) {
+      _showMessage(context, 'The selected study session no longer exists.');
+      return;
+    }
+
+    final success = controller.toggleSessionCompletion(currentSession.id);
+
+    if (!success) {
       _showMessage(
         context,
-        session.isCompleted
-            ? 'Session marked as pending.'
-            : 'Session marked as completed.',
+        controller.errorMessage ?? 'Unable to update study session status.',
       );
+      return;
     }
+
+    _showMessage(
+      context,
+      controller.isBackendConnected
+          ? 'Study session status update submitted for synchronization.'
+          : currentSession.isCompleted
+          ? 'Session marked as pending.'
+          : 'Session marked as completed.',
+    );
   }
 
   Future<void> _confirmDeleteSession(
@@ -173,6 +266,16 @@ class StudyScheduleScreen extends StatelessWidget {
     StudySession session,
   ) async {
     final controller = context.read<StudySessionController>();
+
+    if (!_canModify(controller)) {
+      _showMessage(context, 'Study session data is not available yet.');
+      return;
+    }
+
+    if (controller.getSessionById(session.id) == null) {
+      _showMessage(context, 'The selected study session no longer exists.');
+      return;
+    }
 
     final confirmed = await showDialog<bool>(
       context: context,
@@ -211,13 +314,31 @@ class StudyScheduleScreen extends StatelessWidget {
       return;
     }
 
+    if (!_canModify(controller)) {
+      _showMessage(context, 'Study session data is not available yet.');
+      return;
+    }
+
+    if (controller.getSessionById(session.id) == null) {
+      _showMessage(context, 'The selected study session no longer exists.');
+      return;
+    }
+
     final success = controller.deleteSession(session.id);
+
+    if (!success) {
+      _showMessage(
+        context,
+        controller.errorMessage ?? 'Unable to delete study session.',
+      );
+      return;
+    }
 
     _showMessage(
       context,
-      success
-          ? 'Study session deleted successfully.'
-          : 'Unable to delete study session.',
+      controller.isBackendConnected
+          ? 'Study session deletion submitted for synchronization.'
+          : 'Study session deleted successfully.',
     );
   }
 
@@ -398,8 +519,100 @@ class StudyScheduleScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildEmptyState(BuildContext context) {
+  Widget _buildDependencyNotice(BuildContext context, String message) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppColors.warning.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        children: [
+          const Icon(
+            Icons.info_outline_rounded,
+            color: AppColors.warning,
+            size: 20,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              message,
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: AppColors.warning),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLoadingState(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.all(36),
+      child: Column(
+        children: [
+          const CircularProgressIndicator(),
+          const SizedBox(height: 16),
+          Text(
+            'Retrieving your study schedule...',
+            style: Theme.of(context).textTheme.bodyMedium,
+            textAlign: TextAlign.center,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildErrorState(
+    BuildContext context,
+    StudySessionController controller,
+  ) {
     final textTheme = Theme.of(context).textTheme;
+
+    return Padding(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        children: [
+          const Icon(
+            Icons.cloud_off_outlined,
+            size: 48,
+            color: AppColors.error,
+          ),
+          const SizedBox(height: 16),
+          Text(
+            'Unable to Load Study Sessions',
+            style: textTheme.titleLarge,
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 8),
+          Text(
+            controller.errorMessage ??
+                'Unable to retrieve your study schedule.',
+            style: textTheme.bodyMedium,
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 16),
+          FilledButton.icon(
+            onPressed: () {
+              controller.retryLoading();
+            },
+            icon: const Icon(Icons.refresh_rounded),
+            label: const Text('Retry'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEmptyState(
+    BuildContext context,
+    StudySessionController controller,
+    bool canAdd,
+  ) {
+    final textTheme = Theme.of(context).textTheme;
+
+    final isCached = controller.isBackendConnected && controller.isFromCache;
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 36),
@@ -420,13 +633,15 @@ class StudyScheduleScreen extends StatelessWidget {
           ),
           const SizedBox(height: 20),
           Text(
-            'No Study Sessions',
+            isCached ? 'No Cached Study Sessions' : 'No Study Sessions',
             style: textTheme.titleLarge,
             textAlign: TextAlign.center,
           ),
           const SizedBox(height: 8),
           Text(
-            'You have no study sessions scheduled for this date.',
+            isCached
+                ? 'No study sessions are available in the local cache for this date.'
+                : 'You have no study sessions scheduled for this date.',
             style: textTheme.bodyMedium?.copyWith(
               color: AppColors.textSecondary,
             ),
@@ -434,7 +649,7 @@ class StudyScheduleScreen extends StatelessWidget {
           ),
           const SizedBox(height: 20),
           FilledButton.icon(
-            onPressed: () => _showAddSessionSheet(context),
+            onPressed: canAdd ? () => _showAddSessionSheet(context) : null,
             icon: const Icon(Icons.add_rounded),
             label: const Text('Add Session'),
           ),
@@ -446,6 +661,7 @@ class StudyScheduleScreen extends StatelessWidget {
   Widget _buildSessionItem(
     BuildContext context,
     StudySession session,
+    StudySessionController sessionController,
     AcademicTaskController taskController,
     SubjectController subjectController,
   ) {
@@ -456,10 +672,18 @@ class StudyScheduleScreen extends StatelessWidget {
         : subjectController.getSubjectById(task.subjectId);
 
     return StudySessionCard(
-      taskTitle: task?.title ?? 'Unknown Task',
-      subjectName: subject?.name ?? 'Unknown Subject',
-      startTime: DateFormat('hh:mm a').format(session.startTime),
-      endTime: DateFormat('hh:mm a').format(session.endTime),
+      taskTitle:
+          task?.title ??
+          (sessionController.isTaskDataReady
+              ? 'Unknown Task'
+              : 'Task data unavailable'),
+      subjectName:
+          subject?.name ??
+          (_canAccessSubjects(subjectController)
+              ? 'Unknown Subject'
+              : 'Subject data unavailable'),
+      startTime: DateFormat('hh:mm a').format(session.startTime.toLocal()),
+      endTime: DateFormat('hh:mm a').format(session.endTime.toLocal()),
       duration: _formatDuration(session.durationInMinutes),
       isCompleted: session.isCompleted,
       onView: () => _showSessionDetails(context, session),
@@ -485,13 +709,25 @@ class StudyScheduleScreen extends StatelessWidget {
 
     final sessions = controller.selectedDateSessions;
 
+    final canAdd = _canOpenForm(controller, subjectController);
+
+    final isInitialLoading =
+        controller.isBackendConnected &&
+        !controller.hasReceivedSnapshot &&
+        !controller.hasError;
+
+    final hasInitialError =
+        controller.isBackendConnected &&
+        controller.hasError &&
+        !controller.hasReceivedSnapshot;
+
     return Scaffold(
       appBar: AppBar(
         title: const Text('Study Schedule'),
         actions: [
           IconButton(
             tooltip: 'Add Session',
-            onPressed: () => _showAddSessionSheet(context),
+            onPressed: canAdd ? () => _showAddSessionSheet(context) : null,
             icon: const Icon(Icons.add_rounded, color: AppColors.primaryDark),
           ),
           const SizedBox(width: 8),
@@ -512,59 +748,87 @@ class StudyScheduleScreen extends StatelessWidget {
                         color: AppColors.textSecondary,
                       ),
                     ),
-                    const SizedBox(height: 20),
-                    Row(
-                      children: [
-                        _buildSummaryCard(
-                          context: context,
-                          label: 'Total Sessions',
-                          value: controller.totalSessions,
-                          color: AppColors.primaryDark,
-                        ),
-                        const SizedBox(width: 8),
-                        _buildSummaryCard(
-                          context: context,
-                          label: 'Pending',
-                          value: controller.pendingSessions,
-                          color: AppColors.mediumPriority,
-                        ),
-                        const SizedBox(width: 8),
-                        _buildSummaryCard(
-                          context: context,
-                          label: 'Completed',
-                          value: controller.completedSessions,
-                          color: AppColors.success,
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 20),
-                    _buildDateSelector(context, controller),
-                    const SizedBox(height: 16),
-                    _buildDurationCard(context, controller),
-                    const SizedBox(height: 24),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            _isToday(controller.selectedDate)
-                                ? "Today's Sessions"
-                                : 'Scheduled Sessions',
-                            style: textTheme.titleMedium,
+                    if (controller.isBackendConnected) ...[
+                      const SizedBox(height: 16),
+                      StudySessionSyncStatus(controller: controller),
+                    ],
+                    if (!controller.isTaskDataReady) ...[
+                      const SizedBox(height: 12),
+                      _buildDependencyNotice(
+                        context,
+                        'Academic task data is not available yet. '
+                        'Session creation and editing are temporarily unavailable.',
+                      ),
+                    ],
+                    if (!_canAccessSubjects(subjectController)) ...[
+                      const SizedBox(height: 12),
+                      _buildDependencyNotice(
+                        context,
+                        'Subject data is not available yet. '
+                        'Please wait for synchronization.',
+                      ),
+                    ],
+                    if (!isInitialLoading && !hasInitialError) ...[
+                      const SizedBox(height: 20),
+                      Row(
+                        children: [
+                          _buildSummaryCard(
+                            context: context,
+                            label: 'Total Sessions',
+                            value: controller.totalSessions,
+                            color: AppColors.primaryDark,
                           ),
-                        ),
-                        Text(
-                          '${sessions.length} '
-                          '${sessions.length == 1 ? 'session' : 'sessions'}',
-                          style: textTheme.bodySmall,
-                        ),
-                      ],
-                    ),
+                          const SizedBox(width: 8),
+                          _buildSummaryCard(
+                            context: context,
+                            label: 'Pending',
+                            value: controller.pendingSessions,
+                            color: AppColors.mediumPriority,
+                          ),
+                          const SizedBox(width: 8),
+                          _buildSummaryCard(
+                            context: context,
+                            label: 'Completed',
+                            value: controller.completedSessions,
+                            color: AppColors.success,
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 20),
+                      _buildDateSelector(context, controller),
+                      const SizedBox(height: 16),
+                      _buildDurationCard(context, controller),
+                      const SizedBox(height: 24),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              _isToday(controller.selectedDate)
+                                  ? "Today's Sessions"
+                                  : 'Scheduled Sessions',
+                              style: textTheme.titleMedium,
+                            ),
+                          ),
+                          Text(
+                            '${sessions.length} '
+                            '${sessions.length == 1 ? 'session' : 'sessions'}',
+                            style: textTheme.bodySmall,
+                          ),
+                        ],
+                      ),
+                    ],
                   ],
                 ),
               ),
             ),
-            if (sessions.isEmpty)
-              SliverToBoxAdapter(child: _buildEmptyState(context))
+            if (isInitialLoading)
+              SliverToBoxAdapter(child: _buildLoadingState(context))
+            else if (hasInitialError)
+              SliverToBoxAdapter(child: _buildErrorState(context, controller))
+            else if (sessions.isEmpty)
+              SliverToBoxAdapter(
+                child: _buildEmptyState(context, controller, canAdd),
+              )
             else
               SliverPadding(
                 padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
@@ -578,6 +842,7 @@ class StudyScheduleScreen extends StatelessWidget {
                       child: _buildSessionItem(
                         context,
                         session,
+                        controller,
                         taskController,
                         subjectController,
                       ),

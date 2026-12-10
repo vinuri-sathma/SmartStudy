@@ -1,21 +1,42 @@
+import 'dart:async';
+
 import 'package:clock/clock.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
 
 import '../core/utils/study_schedule_generator.dart';
 import '../models/generated_study_session.dart';
 import '../models/study_session.dart';
+import '../services/study_session_service.dart';
 import 'academic_task_controller.dart';
 
 class StudySessionController extends ChangeNotifier {
   final AcademicTaskController _taskController;
+  final StudySessionService? service;
 
   final List<StudySession> _sessions = [];
+
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _subscription;
 
   DateTime _selectedDate = clock.now();
 
   int _nextId = 1;
+  int _pendingOperations = 0;
 
-  StudySessionController(this._taskController);
+  String? _errorMessage;
+
+  bool _isLoading = false;
+  bool _isFromCache = false;
+  bool _hasPendingWrites = false;
+  bool _hasReceivedSnapshot = false;
+  bool _disposed = false;
+  bool _isRetrying = false;
+
+  StudySessionController(this._taskController, {this.service}) {
+    if (service != null) {
+      _subscribeToSessions();
+    }
+  }
 
   List<StudySession> get sessions => List.unmodifiable(_sessions);
 
@@ -29,12 +50,161 @@ class StudySessionController extends ChangeNotifier {
   int get pendingSessions =>
       _sessions.where((session) => !session.isCompleted).length;
 
+  bool get isLoading => _isLoading;
+
+  bool get isFromCache => _isFromCache;
+
+  bool get hasPendingWrites => _hasPendingWrites || _pendingOperations > 0;
+
+  bool get hasReceivedSnapshot => _hasReceivedSnapshot;
+
+  bool get isBackendConnected => service != null;
+
+  String? get errorMessage => _errorMessage;
+
+  bool get hasError => _errorMessage != null;
+
+  bool get isTaskDataReady {
+    return !_taskController.isBackendConnected ||
+        (!_taskController.isLoading &&
+            _taskController.hasReceivedSnapshot &&
+            !_taskController.hasError);
+  }
+
+  bool get _canModify {
+    return !_disposed &&
+        !_isLoading &&
+        (service == null || (_hasReceivedSnapshot && !hasError));
+  }
+
+  bool get canModifySessions {
+    return _canModify && isTaskDataReady;
+  }
+
+  void _notifySafely() {
+    if (!_disposed) {
+      notifyListeners();
+    }
+  }
+
+  void _subscribeToSessions() {
+    final sessionService = service;
+
+    if (sessionService == null || _disposed) {
+      return;
+    }
+
+    _isLoading = true;
+
+    _subscription = sessionService.watchSessionSnapshots().listen(
+      _handleSnapshot,
+      onError: (Object error) {
+        if (_disposed) {
+          return;
+        }
+
+        _isLoading = false;
+        _errorMessage = _getErrorMessage(error);
+
+        _notifySafely();
+      },
+    );
+  }
+
+  void _handleSnapshot(QuerySnapshot<Map<String, dynamic>> snapshot) {
+    if (_disposed) {
+      return;
+    }
+
+    try {
+      final updatedSessions = snapshot.docs.map((document) {
+        return StudySession.fromFirestore(document.id, document.data());
+      }).toList();
+
+      updatedSessions.sort((a, b) {
+        final comparison = a.startTime.compareTo(b.startTime);
+
+        if (comparison != 0) {
+          return comparison;
+        }
+
+        return a.id.compareTo(b.id);
+      });
+
+      _sessions
+        ..clear()
+        ..addAll(updatedSessions);
+
+      _isFromCache = snapshot.metadata.isFromCache;
+      _hasPendingWrites = snapshot.metadata.hasPendingWrites;
+      _hasReceivedSnapshot = true;
+      _isLoading = false;
+
+      _notifySafely();
+    } catch (error) {
+      _isLoading = false;
+      _errorMessage = _getErrorMessage(error);
+
+      _notifySafely();
+    }
+  }
+
+  Future<void> retryLoading() async {
+    if (service == null || _disposed || _isRetrying) {
+      return;
+    }
+
+    _isRetrying = true;
+    _isLoading = true;
+
+    _notifySafely();
+
+    try {
+      await _subscription?.cancel();
+
+      if (_disposed) {
+        return;
+      }
+
+      _errorMessage = null;
+
+      _subscribeToSessions();
+    } catch (error) {
+      if (!_disposed) {
+        _isLoading = false;
+        _errorMessage = _getErrorMessage(error);
+      }
+    } finally {
+      _isRetrying = false;
+
+      _notifySafely();
+    }
+  }
+
+  void clearError() {
+    if (_errorMessage == null) {
+      return;
+    }
+
+    _errorMessage = null;
+
+    _notifySafely();
+  }
+
   List<StudySession> get selectedDateSessions {
     final result = _sessions.where((session) {
       return _isSameDate(session.studyDate, _selectedDate);
     }).toList();
 
-    result.sort((a, b) => a.startTime.compareTo(b.startTime));
+    result.sort((a, b) {
+      final comparison = a.startTime.compareTo(b.startTime);
+
+      if (comparison != 0) {
+        return comparison;
+      }
+
+      return a.id.compareTo(b.id);
+    });
 
     return List.unmodifiable(result);
   }
@@ -70,7 +240,8 @@ class StudySessionController extends ChangeNotifier {
     }
 
     _selectedDate = _normalizeDate(date);
-    notifyListeners();
+
+    _notifySafely();
   }
 
   void selectPreviousDate() {
@@ -119,6 +290,14 @@ class StudySessionController extends ChangeNotifier {
     required DateTime endTime,
     String? excludedSessionId,
   }) {
+    if (!_canModify) {
+      return 'Study session data is not available yet.';
+    }
+
+    if (!isTaskDataReady) {
+      return 'Academic task data is not available yet.';
+    }
+
     final task = _taskController.getTaskById(taskId);
 
     if (task == null) {
@@ -148,8 +327,8 @@ class StudySessionController extends ChangeNotifier {
     final hasChangedSchedule =
         existingSession == null ||
         !_isSameDate(existingSession.studyDate, studyDate) ||
-        existingSession.startTime != startTime ||
-        existingSession.endTime != endTime;
+        !existingSession.startTime.isAtSameMomentAs(startTime) ||
+        !existingSession.endTime.isAtSameMomentAs(endTime);
 
     if (hasChangedSchedule && !startTime.isAfter(clock.now())) {
       return 'Study session must start in the future.';
@@ -173,6 +352,10 @@ class StudySessionController extends ChangeNotifier {
     required DateTime endTime,
     required String notes,
   }) {
+    if (!canModifySessions) {
+      return false;
+    }
+
     final validationError = validateSession(
       taskId: taskId,
       studyDate: studyDate,
@@ -187,7 +370,7 @@ class StudySessionController extends ChangeNotifier {
     final now = clock.now();
 
     final session = StudySession(
-      id: 'session_${_nextId++}',
+      id: service?.generateSessionId() ?? 'session_${_nextId++}',
       taskId: taskId,
       studyDate: _normalizeDate(studyDate),
       startTime: startTime,
@@ -197,8 +380,17 @@ class StudySessionController extends ChangeNotifier {
       updatedAt: now,
     );
 
-    _sessions.add(session);
-    notifyListeners();
+    _errorMessage = null;
+
+    final sessionService = service;
+
+    if (sessionService == null) {
+      _sessions.add(session);
+
+      _notifySafely();
+    } else {
+      _executeWrite(() => sessionService.addSession(session));
+    }
 
     return true;
   }
@@ -206,8 +398,25 @@ class StudySessionController extends ChangeNotifier {
   String? validateGeneratedSessions(
     List<GeneratedStudySession> generatedSessions,
   ) {
+    if (!_canModify) {
+      return 'Study session data is not available yet.';
+    }
+
+    if (!isTaskDataReady) {
+      return 'Academic task data is not available yet.';
+    }
+
     if (generatedSessions.isEmpty) {
       return 'There are no generated sessions to save.';
+    }
+
+    if (service != null &&
+        generatedSessions.length > StudySessionService.maxBatchSize) {
+      return 'Too many generated sessions. Select a shorter planning period.';
+    }
+
+    if (service != null && hasPendingWrites) {
+      return 'Previous study session changes are still synchronizing.';
     }
 
     final now = clock.now();
@@ -296,6 +505,10 @@ class StudySessionController extends ChangeNotifier {
   }
 
   bool addGeneratedSessions(List<GeneratedStudySession> generatedSessions) {
+    if (!canModifySessions) {
+      return false;
+    }
+
     final validationError = validateGeneratedSessions(generatedSessions);
 
     if (validationError != null) {
@@ -312,6 +525,8 @@ class StudySessionController extends ChangeNotifier {
 
     var nextId = _nextId;
 
+    final sessionService = service;
+
     for (final generatedSession in sortedSessions) {
       if (!generatedSession.startTime.isAfter(now)) {
         return false;
@@ -319,7 +534,7 @@ class StudySessionController extends ChangeNotifier {
 
       newSessions.add(
         StudySession(
-          id: 'session_${nextId++}',
+          id: sessionService?.generateSessionId() ?? 'session_${nextId++}',
           taskId: generatedSession.taskId,
           studyDate: _normalizeDate(generatedSession.studyDate),
           startTime: generatedSession.startTime,
@@ -331,11 +546,17 @@ class StudySessionController extends ChangeNotifier {
       );
     }
 
-    _sessions.addAll(newSessions);
+    _errorMessage = null;
 
-    _nextId = nextId;
+    if (sessionService == null) {
+      _sessions.addAll(newSessions);
 
-    notifyListeners();
+      _nextId = nextId;
+
+      _notifySafely();
+    } else {
+      _executeWrite(() => sessionService.addGeneratedSessions(newSessions));
+    }
 
     return true;
   }
@@ -358,6 +579,10 @@ class StudySessionController extends ChangeNotifier {
     required DateTime endTime,
     required String notes,
   }) {
+    if (!canModifySessions) {
+      return false;
+    }
+
     final index = _sessions.indexWhere((session) => session.id == id);
 
     if (index == -1) {
@@ -378,7 +603,7 @@ class StudySessionController extends ChangeNotifier {
 
     final existingSession = _sessions[index];
 
-    _sessions[index] = existingSession.copyWith(
+    final updatedSession = existingSession.copyWith(
       taskId: taskId,
       studyDate: _normalizeDate(studyDate),
       startTime: startTime,
@@ -387,25 +612,52 @@ class StudySessionController extends ChangeNotifier {
       updatedAt: clock.now(),
     );
 
-    notifyListeners();
+    _errorMessage = null;
+
+    final sessionService = service;
+
+    if (sessionService == null) {
+      _sessions[index] = updatedSession;
+
+      _notifySafely();
+    } else {
+      _executeWrite(() => sessionService.updateSession(updatedSession));
+    }
 
     return true;
   }
 
   bool deleteSession(String id) {
+    if (!_canModify) {
+      return false;
+    }
+
     final index = _sessions.indexWhere((session) => session.id == id);
 
     if (index == -1) {
       return false;
     }
 
-    _sessions.removeAt(index);
-    notifyListeners();
+    _errorMessage = null;
+
+    final sessionService = service;
+
+    if (sessionService == null) {
+      _sessions.removeAt(index);
+
+      _notifySafely();
+    } else {
+      _executeWrite(() => sessionService.deleteSession(id));
+    }
 
     return true;
   }
 
   bool toggleSessionCompletion(String id) {
+    if (!_canModify) {
+      return false;
+    }
+
     final index = _sessions.indexWhere((session) => session.id == id);
 
     if (index == -1) {
@@ -414,13 +666,82 @@ class StudySessionController extends ChangeNotifier {
 
     final session = _sessions[index];
 
-    _sessions[index] = session.copyWith(
+    final updatedSession = session.copyWith(
       isCompleted: !session.isCompleted,
       updatedAt: clock.now(),
     );
 
-    notifyListeners();
+    _errorMessage = null;
+
+    final sessionService = service;
+
+    if (sessionService == null) {
+      _sessions[index] = updatedSession;
+
+      _notifySafely();
+    } else {
+      _executeWrite(
+        () => sessionService.updateSessionCompletion(
+          id: id,
+          isCompleted: updatedSession.isCompleted,
+          updatedAt: updatedSession.updatedAt,
+        ),
+      );
+    }
 
     return true;
+  }
+
+  void _executeWrite(Future<void> Function() operation) {
+    _pendingOperations++;
+
+    _notifySafely();
+
+    unawaited(_performWrite(operation));
+  }
+
+  Future<void> _performWrite(Future<void> Function() operation) async {
+    try {
+      await operation();
+    } catch (error) {
+      if (!_disposed) {
+        _errorMessage = _getErrorMessage(error);
+      }
+    } finally {
+      _pendingOperations--;
+
+      _notifySafely();
+    }
+  }
+
+  String _getErrorMessage(Object error) {
+    if (error is FirebaseException) {
+      return switch (error.code) {
+        'permission-denied' =>
+          'You do not have permission to access study session data.',
+        'unauthenticated' =>
+          'Please sign in again to access study session data.',
+        'unavailable' => 'The database is temporarily unavailable.',
+        'not-found' => 'The selected study session no longer exists.',
+        'deadline-exceeded' => 'The database operation timed out.',
+        'resource-exhausted' => 'The database usage limit has been reached.',
+        _ => 'Unable to complete the study session database operation.',
+      };
+    }
+
+    return 'Unable to process study session data.';
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+
+    final subscription = _subscription;
+
+    if (subscription != null) {
+      unawaited(subscription.cancel());
+    }
+
+    super.dispose();
   }
 }
