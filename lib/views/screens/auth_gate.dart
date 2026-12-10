@@ -7,7 +7,9 @@ import 'authenticated_session.dart';
 import 'login_screen.dart';
 
 class AuthGate extends StatefulWidget {
-  const AuthGate({super.key});
+  final bool enableFirestore;
+
+  const AuthGate({super.key, this.enableFirestore = false});
 
   @override
   State<AuthGate> createState() => _AuthGateState();
@@ -43,7 +45,10 @@ class _AuthGateState extends State<AuthGate> {
       }
 
       if (_activeUserId == authController.userId) {
-        return AuthenticatedSession(key: ValueKey(authController.userId));
+        return AuthenticatedSession(
+          key: ValueKey(authController.userId),
+          enableFirestore: widget.enableFirestore,
+        );
       }
 
       return const Scaffold(

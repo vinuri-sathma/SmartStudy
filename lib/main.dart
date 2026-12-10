@@ -35,7 +35,7 @@ class MyApp extends StatelessWidget {
         title: 'SmartStudy',
         debugShowCheckedModeBanner: false,
         theme: AppTheme.lightTheme,
-        home: const AuthGate(),
+        home: const AuthGate(enableFirestore: true),
       ),
     );
   }
