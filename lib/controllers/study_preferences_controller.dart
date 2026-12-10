@@ -31,6 +31,9 @@ class StudyPreferencesController extends ChangeNotifier {
 
   int _nextId = 1;
   int _pendingOperations = 0;
+  int _saveRevision = 0;
+
+  StudyPreferences? _awaitingLocalSnapshot;
 
   String? _errorMessage;
 
@@ -73,6 +76,8 @@ class StudyPreferencesController extends ChangeNotifier {
   bool get hasReceivedSnapshot => _hasReceivedSnapshot;
 
   bool get isBackendConnected => service != null;
+
+  bool get isAwaitingLocalSnapshot => _awaitingLocalSnapshot != null;
 
   String? get errorMessage => _errorMessage;
 
@@ -162,6 +167,22 @@ class StudyPreferencesController extends ChangeNotifier {
         );
       }
 
+      _isFromCache = snapshot.metadata.isFromCache;
+      _hasPendingWrites = snapshot.metadata.hasPendingWrites;
+      _hasReceivedSnapshot = true;
+      _isLoading = false;
+
+      final awaitingPreferences = _awaitingLocalSnapshot;
+
+      if (awaitingPreferences != null) {
+        if (_samePreferences(awaitingPreferences, receivedPreferences)) {
+          _awaitingLocalSnapshot = null;
+        } else {
+          _notifySafely();
+          return;
+        }
+      }
+
       if (!_samePreferences(_savedPreferences, receivedPreferences)) {
         _savedPreferences = receivedPreferences;
 
@@ -169,11 +190,6 @@ class StudyPreferencesController extends ChangeNotifier {
           _preferences = _savedPreferences;
         }
       }
-
-      _isFromCache = snapshot.metadata.isFromCache;
-      _hasPendingWrites = snapshot.metadata.hasPendingWrites;
-      _hasReceivedSnapshot = true;
-      _isLoading = false;
 
       _notifySafely();
     } catch (error) {
@@ -452,24 +468,36 @@ class StudyPreferencesController extends ChangeNotifier {
       return true;
     }
 
+    final previousSavedPreferences = _savedPreferences;
+
     final updatedPreferences = _preferences.copyWith(updatedAt: clock.now());
 
+    final revision = ++_saveRevision;
+
     _preferences = updatedPreferences;
+    _savedPreferences = updatedPreferences;
     _hasUnsavedChanges = false;
     _errorMessage = null;
 
     final preferencesService = service;
 
     if (preferencesService == null) {
-      _savedPreferences = updatedPreferences;
-
       _notifySafely();
     } else {
+      _awaitingLocalSnapshot = updatedPreferences;
+
       _pendingOperations++;
 
       _notifySafely();
 
-      unawaited(_performSave(preferencesService, updatedPreferences));
+      unawaited(
+        _performSave(
+          preferencesService,
+          updatedPreferences,
+          previousSavedPreferences,
+          revision,
+        ),
+      );
     }
 
     return true;
@@ -478,13 +506,25 @@ class StudyPreferencesController extends ChangeNotifier {
   Future<void> _performSave(
     StudyPreferencesService preferencesService,
     StudyPreferences submittedPreferences,
+    StudyPreferences previousSavedPreferences,
+    int revision,
   ) async {
     try {
       await preferencesService.savePreferences(submittedPreferences);
+
+      if (!_disposed && revision == _saveRevision) {
+        _awaitingLocalSnapshot = null;
+      }
     } catch (error) {
-      if (!_disposed) {
-        if (!_hasUnsavedChanges &&
-            identical(_preferences, submittedPreferences)) {
+      if (!_disposed && revision == _saveRevision) {
+        _awaitingLocalSnapshot = null;
+
+        if (_samePreferences(_savedPreferences, submittedPreferences)) {
+          _savedPreferences = previousSavedPreferences;
+        }
+
+        if (!_hasUnsavedChanges) {
+          _preferences = submittedPreferences;
           _hasUnsavedChanges = true;
         }
 

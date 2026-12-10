@@ -22,6 +22,9 @@ class StudySessionController extends ChangeNotifier {
 
   int _nextId = 1;
   int _pendingOperations = 0;
+  int _writeRevision = 0;
+
+  Map<String, StudySession?>? _expectedLocalChanges;
 
   String? _errorMessage;
 
@@ -60,6 +63,8 @@ class StudySessionController extends ChangeNotifier {
 
   bool get isBackendConnected => service != null;
 
+  bool get isAwaitingLocalSnapshot => _expectedLocalChanges != null;
+
   String? get errorMessage => _errorMessage;
 
   bool get hasError => _errorMessage != null;
@@ -74,6 +79,7 @@ class StudySessionController extends ChangeNotifier {
   bool get _canModify {
     return !_disposed &&
         !_isLoading &&
+        !isAwaitingLocalSnapshot &&
         (service == null || (_hasReceivedSnapshot && !hasError));
   }
 
@@ -104,11 +110,54 @@ class StudySessionController extends ChangeNotifier {
         }
 
         _isLoading = false;
+        _expectedLocalChanges = null;
         _errorMessage = _getErrorMessage(error);
 
         _notifySafely();
       },
     );
+  }
+
+  bool _sameSession(StudySession first, StudySession second) {
+    return first.id == second.id &&
+        first.taskId == second.taskId &&
+        first.studyDate.isAtSameMomentAs(second.studyDate) &&
+        first.startTime.isAtSameMomentAs(second.startTime) &&
+        first.endTime.isAtSameMomentAs(second.endTime) &&
+        first.notes == second.notes &&
+        first.isCompleted == second.isCompleted &&
+        first.createdAt.isAtSameMomentAs(second.createdAt) &&
+        first.updatedAt.isAtSameMomentAs(second.updatedAt);
+  }
+
+  bool _matchesExpectedLocalChanges(List<StudySession> receivedSessions) {
+    final expectedChanges = _expectedLocalChanges;
+
+    if (expectedChanges == null) {
+      return true;
+    }
+
+    final sessionsById = {
+      for (final session in receivedSessions) session.id: session,
+    };
+
+    for (final entry in expectedChanges.entries) {
+      final expectedSession = entry.value;
+      final receivedSession = sessionsById[entry.key];
+
+      if (expectedSession == null) {
+        if (receivedSession != null) {
+          return false;
+        }
+      } else {
+        if (receivedSession == null ||
+            !_sameSession(expectedSession, receivedSession)) {
+          return false;
+        }
+      }
+    }
+
+    return true;
   }
 
   void _handleSnapshot(QuerySnapshot<Map<String, dynamic>> snapshot) {
@@ -117,8 +166,24 @@ class StudySessionController extends ChangeNotifier {
     }
 
     try {
+      final existingSessionsById = {
+        for (final session in _sessions) session.id: session,
+      };
+
       final updatedSessions = snapshot.docs.map((document) {
-        return StudySession.fromFirestore(document.id, document.data());
+        final receivedSession = StudySession.fromFirestore(
+          document.id,
+          document.data(),
+        );
+
+        final existingSession = existingSessionsById[receivedSession.id];
+
+        if (existingSession != null &&
+            _sameSession(existingSession, receivedSession)) {
+          return existingSession;
+        }
+
+        return receivedSession;
       }).toList();
 
       updatedSessions.sort((a, b) {
@@ -140,9 +205,14 @@ class StudySessionController extends ChangeNotifier {
       _hasReceivedSnapshot = true;
       _isLoading = false;
 
+      if (_matchesExpectedLocalChanges(updatedSessions)) {
+        _expectedLocalChanges = null;
+      }
+
       _notifySafely();
     } catch (error) {
       _isLoading = false;
+      _expectedLocalChanges = null;
       _errorMessage = _getErrorMessage(error);
 
       _notifySafely();
@@ -290,6 +360,10 @@ class StudySessionController extends ChangeNotifier {
     required DateTime endTime,
     String? excludedSessionId,
   }) {
+    if (isAwaitingLocalSnapshot) {
+      return 'Please wait for the previous local change.';
+    }
+
     if (!_canModify) {
       return 'Study session data is not available yet.';
     }
@@ -389,7 +463,9 @@ class StudySessionController extends ChangeNotifier {
 
       _notifySafely();
     } else {
-      _executeWrite(() => sessionService.addSession(session));
+      _executeWrite(() => sessionService.addSession(session), {
+        session.id: session,
+      });
     }
 
     return true;
@@ -398,6 +474,10 @@ class StudySessionController extends ChangeNotifier {
   String? validateGeneratedSessions(
     List<GeneratedStudySession> generatedSessions,
   ) {
+    if (isAwaitingLocalSnapshot) {
+      return 'Please wait for the previous local change.';
+    }
+
     if (!_canModify) {
       return 'Study session data is not available yet.';
     }
@@ -413,10 +493,6 @@ class StudySessionController extends ChangeNotifier {
     if (service != null &&
         generatedSessions.length > StudySessionService.maxBatchSize) {
       return 'Too many generated sessions. Select a shorter planning period.';
-    }
-
-    if (service != null && hasPendingWrites) {
-      return 'Previous study session changes are still synchronizing.';
     }
 
     final now = clock.now();
@@ -555,7 +631,9 @@ class StudySessionController extends ChangeNotifier {
 
       _notifySafely();
     } else {
-      _executeWrite(() => sessionService.addGeneratedSessions(newSessions));
+      _executeWrite(() => sessionService.addGeneratedSessions(newSessions), {
+        for (final session in newSessions) session.id: session,
+      });
     }
 
     return true;
@@ -621,7 +699,9 @@ class StudySessionController extends ChangeNotifier {
 
       _notifySafely();
     } else {
-      _executeWrite(() => sessionService.updateSession(updatedSession));
+      _executeWrite(() => sessionService.updateSession(updatedSession), {
+        id: updatedSession,
+      });
     }
 
     return true;
@@ -647,7 +727,7 @@ class StudySessionController extends ChangeNotifier {
 
       _notifySafely();
     } else {
-      _executeWrite(() => sessionService.deleteSession(id));
+      _executeWrite(() => sessionService.deleteSession(id), {id: null});
     }
 
     return true;
@@ -686,25 +766,40 @@ class StudySessionController extends ChangeNotifier {
           isCompleted: updatedSession.isCompleted,
           updatedAt: updatedSession.updatedAt,
         ),
+        {id: updatedSession},
       );
     }
 
     return true;
   }
 
-  void _executeWrite(Future<void> Function() operation) {
+  void _executeWrite(
+    Future<void> Function() operation,
+    Map<String, StudySession?> expectedChanges,
+  ) {
+    final revision = ++_writeRevision;
+
+    _expectedLocalChanges = Map<String, StudySession?>.of(expectedChanges);
+
     _pendingOperations++;
 
     _notifySafely();
 
-    unawaited(_performWrite(operation));
+    unawaited(_performWrite(operation, revision));
   }
 
-  Future<void> _performWrite(Future<void> Function() operation) async {
+  Future<void> _performWrite(
+    Future<void> Function() operation,
+    int revision,
+  ) async {
     try {
       await operation();
     } catch (error) {
       if (!_disposed) {
+        if (revision == _writeRevision) {
+          _expectedLocalChanges = null;
+        }
+
         _errorMessage = _getErrorMessage(error);
       }
     } finally {

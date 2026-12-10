@@ -96,6 +96,20 @@ class SmartPlannerController extends ChangeNotifier {
 
   bool get hasUnsavedPreferences => _preferencesController.hasUnsavedChanges;
 
+  bool get isAwaitingLocalData =>
+      _sessionController.isAwaitingLocalSnapshot ||
+      _preferencesController.isAwaitingLocalSnapshot;
+
+  bool get hasPendingSynchronization =>
+      _taskController.hasPendingWrites ||
+      _sessionController.hasPendingWrites ||
+      _preferencesController.hasPendingWrites;
+
+  bool get isUsingCachedData =>
+      _taskController.isFromCache ||
+      _sessionController.isFromCache ||
+      _preferencesController.isFromCache;
+
   int get planningDays {
     final start = DateTime.utc(
       _startDate.year,
@@ -115,7 +129,7 @@ class SmartPlannerController extends ChangeNotifier {
               !_taskController.hasError)) &&
       _sessionController.canModifySessions &&
       _preferencesController.canModifyPreferences &&
-      !_preferencesController.hasPendingWrites;
+      !isAwaitingLocalData;
 
   bool get canGenerate =>
       isAcademicDataReady &&
@@ -124,6 +138,112 @@ class SmartPlannerController extends ChangeNotifier {
       hasAvailableStudyTime &&
       validatePlanningPeriod(startDate: _startDate, endDate: _endDate) == null;
 
+  bool _sameTask(AcademicTask first, AcademicTask second) {
+    return first.id == second.id &&
+        first.title == second.title &&
+        first.subjectId == second.subjectId &&
+        first.type == second.type &&
+        first.description == second.description &&
+        first.deadline.isAtSameMomentAs(second.deadline) &&
+        first.estimatedDuration == second.estimatedDuration &&
+        first.importance == second.importance &&
+        first.difficulty == second.difficulty &&
+        first.isCompleted == second.isCompleted &&
+        first.createdAt.isAtSameMomentAs(second.createdAt) &&
+        first.updatedAt.isAtSameMomentAs(second.updatedAt);
+  }
+
+  bool _sameSession(StudySession first, StudySession second) {
+    return first.id == second.id &&
+        first.taskId == second.taskId &&
+        first.studyDate.isAtSameMomentAs(second.studyDate) &&
+        first.startTime.isAtSameMomentAs(second.startTime) &&
+        first.endTime.isAtSameMomentAs(second.endTime) &&
+        first.notes == second.notes &&
+        first.isCompleted == second.isCompleted &&
+        first.createdAt.isAtSameMomentAs(second.createdAt) &&
+        first.updatedAt.isAtSameMomentAs(second.updatedAt);
+  }
+
+  bool _sameTaskSnapshots(
+    List<AcademicTask>? previous,
+    List<AcademicTask> current,
+  ) {
+    if (previous == null || previous.length != current.length) {
+      return false;
+    }
+
+    final currentTasksById = {for (final task in current) task.id: task};
+
+    for (final task in previous) {
+      final currentTask = currentTasksById[task.id];
+
+      if (currentTask == null || !_sameTask(task, currentTask)) {
+        return false;
+      }
+    }
+
+    return true;
+  }
+
+  bool _sameSessionSnapshots(
+    List<StudySession>? previous,
+    List<StudySession> current,
+  ) {
+    if (previous == null || previous.length != current.length) {
+      return false;
+    }
+
+    final currentSessionsById = {
+      for (final session in current) session.id: session,
+    };
+
+    for (final session in previous) {
+      final currentSession = currentSessionsById[session.id];
+
+      if (currentSession == null || !_sameSession(session, currentSession)) {
+        return false;
+      }
+    }
+
+    return true;
+  }
+
+  bool _samePreferences(StudyPreferences? previous, StudyPreferences current) {
+    if (previous == null) {
+      return false;
+    }
+
+    if (!previous.updatedAt.isAtSameMomentAs(current.updatedAt)) {
+      return false;
+    }
+
+    if (!listEquals(previous.availableDays, current.availableDays)) {
+      return false;
+    }
+
+    if (previous.timeSlots.length != current.timeSlots.length) {
+      return false;
+    }
+
+    final currentSlotsById = {
+      for (final slot in current.timeSlots) slot.id: slot,
+    };
+
+    for (final slot in previous.timeSlots) {
+      final currentSlot = currentSlotsById[slot.id];
+
+      if (currentSlot == null ||
+          slot.weekday != currentSlot.weekday ||
+          slot.startMinutes != currentSlot.startMinutes ||
+          slot.endMinutes != currentSlot.endMinutes) {
+        return false;
+      }
+    }
+
+    return true;
+  }
+
   bool get isPlanOutdated {
     final plan = _generatedPlan;
 
@@ -131,15 +251,15 @@ class SmartPlannerController extends ChangeNotifier {
       return false;
     }
 
-    if (!listEquals(_taskSnapshot, _taskController.tasks)) {
+    if (!_sameTaskSnapshots(_taskSnapshot, _taskController.tasks)) {
       return true;
     }
 
-    if (!listEquals(_sessionSnapshot, _sessionController.sessions)) {
+    if (!_sameSessionSnapshots(_sessionSnapshot, _sessionController.sessions)) {
       return true;
     }
 
-    if (!identical(
+    if (!_samePreferences(
       _preferencesSnapshot,
       _preferencesController.savedPreferences,
     )) {
@@ -205,6 +325,20 @@ class SmartPlannerController extends ChangeNotifier {
     _lastSavedSessionCount = 0;
   }
 
+  String _getDataReadinessMessage() {
+    if (isAwaitingLocalData) {
+      return 'Please wait for the previous local changes to finish.';
+    }
+
+    if (_taskController.hasError ||
+        _sessionController.hasError ||
+        _preferencesController.hasError) {
+      return 'Unable to access academic data. Please resolve the data error and try again.';
+    }
+
+    return 'Academic data or saved study preferences are not ready yet.';
+  }
+
   String? validatePlanningPeriod({
     required DateTime startDate,
     required DateTime endDate,
@@ -263,6 +397,7 @@ class SmartPlannerController extends ChangeNotifier {
     if (_startDate == normalizedStart && _endDate == normalizedEnd) {
       if (_errorMessage != null) {
         _errorMessage = null;
+
         notifyListeners();
       }
 
@@ -351,9 +486,10 @@ class SmartPlannerController extends ChangeNotifier {
     }
 
     if (!isAcademicDataReady) {
-      _errorMessage =
-          'Academic data or saved study preferences are not ready yet.';
+      _errorMessage = _getDataReadinessMessage();
+
       notifyListeners();
+
       return false;
     }
 
@@ -418,9 +554,10 @@ class SmartPlannerController extends ChangeNotifier {
     _clearMessages();
 
     if (!isAcademicDataReady) {
-      _errorMessage =
-          'Academic data or saved study preferences are not ready yet.';
+      _errorMessage = _getDataReadinessMessage();
+
       notifyListeners();
+
       return false;
     }
 
@@ -455,6 +592,12 @@ class SmartPlannerController extends ChangeNotifier {
     notifyListeners();
 
     try {
+      if (!isAcademicDataReady) {
+        _errorMessage = _getDataReadinessMessage();
+
+        return false;
+      }
+
       if (isPlanOutdated) {
         _errorMessage = 'The study plan is outdated. Please generate it again.';
 

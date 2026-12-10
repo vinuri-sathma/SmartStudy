@@ -2,10 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../controllers/auth_controller.dart';
+import '../../controllers/sync_controller.dart';
 import '../../controllers/study_preferences_controller.dart';
 import '../../core/constants/app_colors.dart';
 import '../../models/study_time_slot.dart';
 import '../dialogs/study_time_slot_form_sheet.dart';
+import '../widgets/data_synchronization_section.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
@@ -228,10 +230,11 @@ class SettingsScreen extends StatelessWidget {
     final authController = context.read<AuthController>();
     final preferencesController = context.read<StudyPreferencesController>();
 
-    if (preferencesController.hasPendingWrites) {
+    if (context.read<SyncController?>()?.hasPendingWrites ??
+        preferencesController.hasPendingWrites) {
       _showMessage(
         context,
-        'Wait for preferences synchronization before logging out.',
+        'Wait for academic data synchronization before logging out.',
       );
       return;
     }
@@ -272,7 +275,14 @@ class SettingsScreen extends StatelessWidget {
       return;
     }
 
-    if (preferencesController.hasPendingWrites) return;
+    if (context.read<SyncController?>()?.hasPendingWrites ??
+        preferencesController.hasPendingWrites) {
+      _showMessage(
+        context,
+        'Wait for academic data synchronization before logging out.',
+      );
+      return;
+    }
     final navigator = Navigator.of(context, rootNavigator: true);
     final messenger = ScaffoldMessenger.of(context);
 
@@ -678,11 +688,7 @@ class SettingsScreen extends StatelessWidget {
     final isLoading = authController.isLoading;
 
     return PopScope<Object?>(
-      canPop:
-          !controller.hasUnsavedChanges &&
-          !isLoading &&
-          controller.canModifyPreferences &&
-          !controller.hasPendingWrites,
+      canPop: !controller.hasUnsavedChanges && !isLoading,
       onPopInvokedWithResult: (didPop, result) {
         _handleBackNavigation(context, didPop);
       },
@@ -762,7 +768,7 @@ class SettingsScreen extends StatelessWidget {
                           controller.hasUnsavedChanges &&
                               !isLoading &&
                               controller.canModifyPreferences &&
-                              !controller.hasPendingWrites
+                              !controller.isAwaitingLocalSnapshot
                           ? () => _savePreferences(context)
                           : null,
                       child: const Text('Save Preferences'),
@@ -781,7 +787,10 @@ class SettingsScreen extends StatelessWidget {
                   const SizedBox(height: 24),
                   Text('Data & Synchronization', style: textTheme.titleLarge),
                   const SizedBox(height: 12),
-                  _buildSynchronizationSection(context),
+                  if (context.watch<SyncController?>() != null)
+                    const DataSynchronizationSection()
+                  else
+                    _buildSynchronizationSection(context),
                   const SizedBox(height: 24),
                   SizedBox(
                     width: double.infinity,

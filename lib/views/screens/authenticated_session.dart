@@ -7,6 +7,7 @@ import '../../controllers/smart_planner_controller.dart';
 import '../../controllers/study_preferences_controller.dart';
 import '../../controllers/study_session_controller.dart';
 import '../../controllers/subject_controller.dart';
+import '../../controllers/sync_controller.dart';
 import '../../services/academic_task_service.dart';
 import '../../services/study_preferences_service.dart';
 import '../../services/study_session_service.dart';
@@ -65,6 +66,16 @@ class AuthenticatedSession extends StatelessWidget {
                   : null,
             );
           },
+        ),
+        ChangeNotifierProvider(
+          lazy: false,
+          create: (context) => SyncController(
+            context.read<SubjectController>(),
+            context.read<AcademicTaskController>(),
+            context.read<StudySessionController>(),
+            context.read<StudyPreferencesController>(),
+            enableFirestore: enableFirestore,
+          ),
         ),
         ChangeNotifierProvider(
           create: (context) => SmartPlannerController(

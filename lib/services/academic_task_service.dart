@@ -51,6 +51,7 @@ class AcademicTaskService {
 
   Future<AcademicTask?> getTaskById(String id) async {
     final document = await _tasksCollection.doc(id).get();
+
     final data = document.data();
 
     if (!document.exists || data == null) {
@@ -65,7 +66,12 @@ class AcademicTaskService {
   }
 
   Future<void> updateTask(AcademicTask task) {
-    return _tasksCollection.doc(task.id).update(task.toFirestore());
+    final data = task.toFirestore();
+
+    data.remove('isCompleted');
+    data.remove('createdAt');
+
+    return _tasksCollection.doc(task.id).update(data);
   }
 
   Future<void> deleteTask(String id) {

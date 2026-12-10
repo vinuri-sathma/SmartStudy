@@ -62,7 +62,11 @@ class SubjectService {
   }
 
   Future<void> updateSubject(Subject subject) {
-    return _subjectsCollection.doc(subject.id).update(subject.toFirestore());
+    final data = subject.toFirestore();
+
+    data.remove('createdAt');
+
+    return _subjectsCollection.doc(subject.id).update(data);
   }
 
   Future<void> deleteSubject(String subjectId) {
