@@ -7,6 +7,7 @@ import '../../controllers/smart_planner_controller.dart';
 import '../../controllers/study_preferences_controller.dart';
 import '../../controllers/study_session_controller.dart';
 import '../../controllers/subject_controller.dart';
+import '../../services/academic_task_service.dart';
 import '../../services/subject_service.dart';
 import 'main_navigation_screen.dart';
 
@@ -29,7 +30,17 @@ class AuthenticatedSession extends StatelessWidget {
             );
           },
         ),
-        ChangeNotifierProvider(create: (_) => AcademicTaskController()),
+        ChangeNotifierProvider(
+          create: (context) {
+            final userId = context.read<AuthController>().userId;
+
+            return AcademicTaskController(
+              service: enableFirestore
+                  ? AcademicTaskService(userId: userId)
+                  : null,
+            );
+          },
+        ),
         ChangeNotifierProvider(
           create: (context) =>
               StudySessionController(context.read<AcademicTaskController>()),

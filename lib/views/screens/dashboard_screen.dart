@@ -15,6 +15,7 @@ import '../dialogs/task_form_sheet.dart';
 import '../widgets/dashboard_summary_card.dart';
 import '../widgets/quick_action_card.dart';
 import '../widgets/smart_task_card.dart';
+import '../widgets/task_sync_status.dart';
 import '../widgets/upcoming_deadline_card.dart';
 import 'settings_screen.dart';
 
@@ -22,6 +23,20 @@ class DashboardScreen extends StatelessWidget {
   final ValueChanged<int>? onNavigate;
 
   const DashboardScreen({super.key, this.onNavigate});
+
+  bool _canModifyTasks(AcademicTaskController controller) {
+    return !controller.isBackendConnected ||
+        (!controller.isLoading &&
+            controller.hasReceivedSnapshot &&
+            !controller.hasError);
+  }
+
+  bool _canAccessSubjects(SubjectController controller) {
+    return !controller.isBackendConnected ||
+        (!controller.isLoading &&
+            controller.hasReceivedSnapshot &&
+            !controller.hasError);
+  }
 
   String _subjectName(SubjectController controller, String subjectId) {
     return controller.getSubjectById(subjectId)?.name ?? 'Unknown Subject';
@@ -43,9 +58,16 @@ class DashboardScreen extends StatelessWidget {
   }
 
   String _remainingDays(DateTime deadline, DateTime now) {
-    final today = DateTime(now.year, now.month, now.day);
+    final localDeadline = deadline.toLocal();
+    final localNow = now.toLocal();
 
-    final deadlineDate = DateTime(deadline.year, deadline.month, deadline.day);
+    final today = DateTime(localNow.year, localNow.month, localNow.day);
+
+    final deadlineDate = DateTime(
+      localDeadline.year,
+      localDeadline.month,
+      localDeadline.day,
+    );
 
     final days = deadlineDate.difference(today).inDays;
 
@@ -86,8 +108,22 @@ class DashboardScreen extends StatelessWidget {
 
   Future<void> _showTaskForm(BuildContext context, {AcademicTask? task}) async {
     final taskController = context.read<AcademicTaskController>();
-
     final subjectController = context.read<SubjectController>();
+
+    if (!_canModifyTasks(taskController) ||
+        !_canAccessSubjects(subjectController)) {
+      _showMessage(context, 'Academic data is not available yet.');
+      return;
+    }
+
+    final currentTask = task == null
+        ? null
+        : taskController.getTaskById(task.id);
+
+    if (task != null && currentTask == null) {
+      _showMessage(context, 'The selected task no longer exists.');
+      return;
+    }
 
     final result = await showModalBottomSheet<bool>(
       context: context,
@@ -100,7 +136,7 @@ class DashboardScreen extends StatelessWidget {
       builder: (_) => TaskFormSheet(
         taskController: taskController,
         subjectController: subjectController,
-        task: task,
+        task: currentTask,
       ),
     );
 
@@ -108,10 +144,19 @@ class DashboardScreen extends StatelessWidget {
       return;
     }
 
-    _showMessage(
-      context,
-      task == null ? 'Task added successfully.' : 'Task updated successfully.',
-    );
+    final String message;
+
+    if (taskController.isBackendConnected) {
+      message = task == null
+          ? 'Task creation submitted for synchronization.'
+          : 'Task update submitted for synchronization.';
+    } else {
+      message = task == null
+          ? 'Task added successfully.'
+          : 'Task updated successfully.';
+    }
+
+    _showMessage(context, message);
   }
 
   Future<void> _showTaskDetails(BuildContext context, AcademicTask task) async {
@@ -135,16 +180,33 @@ class DashboardScreen extends StatelessWidget {
   void _toggleTaskCompletion(BuildContext context, AcademicTask task) {
     final controller = context.read<AcademicTaskController>();
 
+    if (!_canModifyTasks(controller)) {
+      _showMessage(context, 'Academic task data is not available yet.');
+      return;
+    }
+
+    final currentTask = controller.getTaskById(task.id);
+
+    if (currentTask == null) {
+      _showMessage(context, 'The selected task no longer exists.');
+      return;
+    }
+
     final updated = controller.toggleTaskCompletion(task.id);
 
     if (!updated) {
-      _showMessage(context, 'Unable to update task status.');
+      _showMessage(
+        context,
+        controller.errorMessage ?? 'Unable to update task status.',
+      );
       return;
     }
 
     _showMessage(
       context,
-      task.isCompleted
+      controller.isBackendConnected
+          ? 'Task status update submitted for synchronization.'
+          : currentTask.isCompleted
           ? 'Task marked as pending.'
           : 'Task marked as completed.',
     );
@@ -155,8 +217,12 @@ class DashboardScreen extends StatelessWidget {
     AcademicTask task,
   ) async {
     final taskController = context.read<AcademicTaskController>();
-
     final sessionController = context.read<StudySessionController>();
+
+    if (!_canModifyTasks(taskController)) {
+      _showMessage(context, 'Academic task data is not available yet.');
+      return;
+    }
 
     if (sessionController.hasSessionsForTask(task.id)) {
       _showMessage(
@@ -193,17 +259,29 @@ class DashboardScreen extends StatelessWidget {
       return;
     }
 
+    if (!_canModifyTasks(taskController)) {
+      _showMessage(context, 'Academic task data is not available yet.');
+      return;
+    }
+
     final deleted = taskController.deleteTask(
       task.id,
       hasLinkedSessions: sessionController.hasSessionsForTask,
     );
 
-    _showMessage(
-      context,
-      deleted
-          ? 'Task deleted successfully.'
-          : 'Unable to delete this task. Check linked study sessions.',
-    );
+    final String message;
+
+    if (deleted) {
+      message = taskController.isBackendConnected
+          ? 'Task deletion submitted for synchronization.'
+          : 'Task deleted successfully.';
+    } else {
+      message =
+          taskController.errorMessage ??
+          'Unable to delete this task. Check linked study sessions.';
+    }
+
+    _showMessage(context, message);
   }
 
   Widget _emptyState(
@@ -250,6 +328,28 @@ class DashboardScreen extends StatelessWidget {
     );
   }
 
+  Widget _buildTaskDataState(
+    BuildContext context,
+    AcademicTaskController controller,
+  ) {
+    if (controller.hasError) {
+      return _emptyState(
+        context,
+        icon: Icons.cloud_off_outlined,
+        title: 'Academic task data unavailable',
+        description:
+            controller.errorMessage ?? 'Unable to retrieve academic task data.',
+      );
+    }
+
+    return _emptyState(
+      context,
+      icon: Icons.sync_rounded,
+      title: 'Loading academic tasks',
+      description: 'Please wait while your task data is retrieved.',
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
@@ -259,12 +359,18 @@ class DashboardScreen extends StatelessWidget {
     );
 
     final subjectController = context.watch<SubjectController>();
-
     final taskController = context.watch<AcademicTaskController>();
-
     final sessionController = context.watch<StudySessionController>();
 
     final now = clock.now();
+
+    final taskDataAvailable =
+        !taskController.isBackendConnected ||
+        taskController.hasReceivedSnapshot;
+
+    final subjectDataAvailable =
+        !subjectController.isBackendConnected ||
+        subjectController.hasReceivedSnapshot;
 
     final totalSubjects = subjectController.totalSubjects;
     final totalTasks = taskController.totalTasks;
@@ -377,6 +483,19 @@ class DashboardScreen extends StatelessWidget {
                   color: AppColors.textSecondary,
                 ),
               ),
+              if (taskController.isBackendConnected) ...[
+                const SizedBox(height: 16),
+                TaskSyncStatus(controller: taskController),
+              ],
+              if (!_canAccessSubjects(subjectController)) ...[
+                const SizedBox(height: 12),
+                Text(
+                  'Subject data is not available yet. Check the Subjects screen.',
+                  style: textTheme.bodySmall?.copyWith(
+                    color: AppColors.warning,
+                  ),
+                ),
+              ],
               const SizedBox(height: 24),
               Container(
                 width: double.infinity,
@@ -408,7 +527,7 @@ class DashboardScreen extends StatelessWidget {
                     ),
                     const SizedBox(height: 12),
                     Text(
-                      '$percentage%',
+                      taskDataAvailable ? '$percentage%' : '--',
                       style: const TextStyle(
                         color: AppColors.surface,
                         fontSize: 32,
@@ -419,7 +538,7 @@ class DashboardScreen extends StatelessWidget {
                     ClipRRect(
                       borderRadius: BorderRadius.circular(10),
                       child: LinearProgressIndicator(
-                        value: progress,
+                        value: taskDataAvailable ? progress : 0.0,
                         minHeight: 8,
                         backgroundColor: const Color(0xFF8178E3),
                         valueColor: const AlwaysStoppedAnimation<Color>(
@@ -429,7 +548,9 @@ class DashboardScreen extends StatelessWidget {
                     ),
                     const SizedBox(height: 12),
                     Text(
-                      '$completedTasks of $totalTasks tasks completed',
+                      taskDataAvailable
+                          ? '$completedTasks of $totalTasks tasks completed'
+                          : 'Academic task data unavailable',
                       style: const TextStyle(
                         color: AppColors.primaryLight,
                         fontSize: 12,
@@ -447,7 +568,7 @@ class DashboardScreen extends StatelessWidget {
                   Expanded(
                     child: DashboardSummaryCard(
                       title: 'Subjects',
-                      value: '$totalSubjects',
+                      value: subjectDataAvailable ? '$totalSubjects' : '--',
                       icon: Icons.menu_book_rounded,
                       iconColor: AppColors.primaryDark,
                       iconBackgroundColor: AppColors.primaryLight,
@@ -457,7 +578,7 @@ class DashboardScreen extends StatelessWidget {
                   Expanded(
                     child: DashboardSummaryCard(
                       title: 'Total Tasks',
-                      value: '$totalTasks',
+                      value: taskDataAvailable ? '$totalTasks' : '--',
                       icon: Icons.assignment_outlined,
                       iconColor: AppColors.info,
                       iconBackgroundColor: const Color(0xFFDBEAFE),
@@ -472,7 +593,7 @@ class DashboardScreen extends StatelessWidget {
                   Expanded(
                     child: DashboardSummaryCard(
                       title: 'Completed',
-                      value: '$completedTasks',
+                      value: taskDataAvailable ? '$completedTasks' : '--',
                       icon: Icons.check_circle_outline_rounded,
                       iconColor: AppColors.success,
                       iconBackgroundColor: const Color(0xFFDCFCE7),
@@ -482,7 +603,7 @@ class DashboardScreen extends StatelessWidget {
                   Expanded(
                     child: DashboardSummaryCard(
                       title: 'Pending Tasks',
-                      value: '$pendingTasks',
+                      value: taskDataAvailable ? '$pendingTasks' : '--',
                       icon: Icons.schedule_rounded,
                       iconColor: AppColors.warning,
                       iconBackgroundColor: const Color(0xFFFEF3C7),
@@ -564,7 +685,9 @@ class DashboardScreen extends StatelessWidget {
               const SizedBox(height: 24),
               Text('High Priority Tasks', style: textTheme.titleLarge),
               const SizedBox(height: 12),
-              if (visibleHighPriorityTasks.isEmpty)
+              if (!taskDataAvailable)
+                _buildTaskDataState(context, taskController)
+              else if (visibleHighPriorityTasks.isEmpty)
                 _emptyState(
                   context,
                   icon: Icons.task_alt_rounded,
@@ -583,7 +706,7 @@ class DashboardScreen extends StatelessWidget {
                         task.subjectId,
                       ),
                       deadline: DateFormat('dd MMM yyyy, hh:mm a')
-                          .format(task.deadline),
+                          .format(task.deadline.toLocal()),
                       estimatedDuration: _formatDuration(
                         task.estimatedDuration,
                       ),
@@ -612,7 +735,9 @@ class DashboardScreen extends StatelessWidget {
               const SizedBox(height: 24),
               Text('Upcoming Deadlines', style: textTheme.titleLarge),
               const SizedBox(height: 12),
-              if (visibleUpcomingTasks.isEmpty)
+              if (!taskDataAvailable)
+                _buildTaskDataState(context, taskController)
+              else if (visibleUpcomingTasks.isEmpty)
                 _emptyState(
                   context,
                   icon: Icons.event_available_outlined,
@@ -627,9 +752,9 @@ class DashboardScreen extends StatelessWidget {
                     child: UpcomingDeadlineCard(
                       key: ValueKey('deadline_${task.id}'),
                       month: DateFormat('MMM')
-                          .format(task.deadline)
+                          .format(task.deadline.toLocal())
                           .toUpperCase(),
-                      day: DateFormat('dd').format(task.deadline),
+                      day: DateFormat('dd').format(task.deadline.toLocal()),
                       title: task.title,
                       subjectName: _subjectName(
                         subjectController,

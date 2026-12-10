@@ -1,4 +1,5 @@
 import 'package:clock/clock.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 
 enum TaskType {
   assignment,
@@ -44,6 +45,39 @@ class AcademicTask {
     required this.createdAt,
     required this.updatedAt,
   });
+
+  factory AcademicTask.fromFirestore(String id, Map<String, dynamic> data) {
+    return AcademicTask(
+      id: id,
+      title: data['title'] as String,
+      subjectId: data['subjectId'] as String,
+      type: TaskType.values.byName(data['type'] as String),
+      description: data['description'] as String,
+      deadline: (data['deadline'] as Timestamp).toDate(),
+      estimatedDuration: data['estimatedDuration'] as int,
+      importance: TaskImportance.values.byName(data['importance'] as String),
+      difficulty: TaskDifficulty.values.byName(data['difficulty'] as String),
+      isCompleted: data['isCompleted'] as bool,
+      createdAt: (data['createdAt'] as Timestamp).toDate(),
+      updatedAt: (data['updatedAt'] as Timestamp).toDate(),
+    );
+  }
+
+  Map<String, dynamic> toFirestore() {
+    return {
+      'title': title,
+      'subjectId': subjectId,
+      'type': type.name,
+      'description': description,
+      'deadline': Timestamp.fromDate(deadline),
+      'estimatedDuration': estimatedDuration,
+      'importance': importance.name,
+      'difficulty': difficulty.name,
+      'isCompleted': isCompleted,
+      'createdAt': Timestamp.fromDate(createdAt),
+      'updatedAt': Timestamp.fromDate(updatedAt),
+    };
+  }
 
   String get typeLabel {
     return switch (type) {

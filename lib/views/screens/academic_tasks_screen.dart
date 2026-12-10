@@ -8,6 +8,7 @@ import '../../controllers/subject_controller.dart';
 import '../../core/constants/app_colors.dart';
 import '../../models/academic_task.dart';
 import '../widgets/smart_task_card.dart';
+import '../widgets/task_sync_status.dart';
 import '../dialogs/task_form_sheet.dart';
 import '../dialogs/task_details_sheet.dart';
 
@@ -27,9 +28,33 @@ class _AcademicTasksScreenState extends State<AcademicTasksScreen> {
     super.dispose();
   }
 
+  bool _canModify(AcademicTaskController controller) {
+    return !controller.isBackendConnected ||
+        (!controller.isLoading &&
+            controller.hasReceivedSnapshot &&
+            !controller.hasError);
+  }
+
+  bool _canAccessSubjects(SubjectController controller) {
+    return !controller.isBackendConnected ||
+        (!controller.isLoading &&
+            controller.hasReceivedSnapshot &&
+            !controller.hasError);
+  }
+
+  void _showMessage(String message) {
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
+  }
+
   Future<void> _showAddTaskSheet() async {
     final taskController = context.read<AcademicTaskController>();
     final subjectController = context.read<SubjectController>();
+
+    if (!_canModify(taskController) || !_canAccessSubjects(subjectController)) {
+      _showMessage('Academic data is not available yet.');
+      return;
+    }
 
     final result = await showModalBottomSheet<bool>(
       context: context,
@@ -53,9 +78,11 @@ class _AcademicTasksScreenState extends State<AcademicTasksScreen> {
 
     _clearFilters();
 
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(const SnackBar(content: Text('Task added successfully.')));
+    _showMessage(
+      taskController.isBackendConnected
+          ? 'Task creation submitted for synchronization.'
+          : 'Task added successfully.',
+    );
   }
 
   String _formatDuration(int minutes) {
@@ -99,6 +126,18 @@ class _AcademicTasksScreenState extends State<AcademicTasksScreen> {
     final taskController = context.read<AcademicTaskController>();
     final subjectController = context.read<SubjectController>();
 
+    if (!_canModify(taskController) || !_canAccessSubjects(subjectController)) {
+      _showMessage('Academic data is not available yet.');
+      return;
+    }
+
+    final currentTask = taskController.getTaskById(task.id);
+
+    if (currentTask == null) {
+      _showMessage('The selected task no longer exists.');
+      return;
+    }
+
     final result = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
@@ -111,7 +150,7 @@ class _AcademicTasksScreenState extends State<AcademicTasksScreen> {
         return TaskFormSheet(
           taskController: taskController,
           subjectController: subjectController,
-          task: task,
+          task: currentTask,
         );
       },
     );
@@ -122,27 +161,42 @@ class _AcademicTasksScreenState extends State<AcademicTasksScreen> {
 
     _clearFilters();
 
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(const SnackBar(content: Text('Task updated successfully.')));
+    _showMessage(
+      taskController.isBackendConnected
+          ? 'Task update submitted for synchronization.'
+          : 'Task updated successfully.',
+    );
   }
 
   void _toggleTaskCompletion(AcademicTask task) {
     final controller = context.read<AcademicTaskController>();
 
+    if (!_canModify(controller)) {
+      _showMessage('Academic task data is not available yet.');
+      return;
+    }
+
+    final currentTask = controller.getTaskById(task.id);
+
+    if (currentTask == null) {
+      _showMessage('The selected task no longer exists.');
+      return;
+    }
+
     final success = controller.toggleTaskCompletion(task.id);
 
-    if (success) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            task.isCompleted
-                ? 'Task marked as incomplete.'
-                : 'Task marked as completed.',
-          ),
-        ),
-      );
+    if (!success) {
+      _showMessage(controller.errorMessage ?? 'Unable to update task status.');
+      return;
     }
+
+    _showMessage(
+      controller.isBackendConnected
+          ? 'Task status update submitted for synchronization.'
+          : currentTask.isCompleted
+          ? 'Task marked as incomplete.'
+          : 'Task marked as completed.',
+    );
   }
 
   Future<void> _showLinkedSessionsWarning(
@@ -185,6 +239,11 @@ class _AcademicTasksScreenState extends State<AcademicTasksScreen> {
   Future<void> _confirmDeleteTask(AcademicTask task) async {
     final controller = context.read<AcademicTaskController>();
     final sessionController = context.read<StudySessionController>();
+
+    if (!_canModify(controller)) {
+      _showMessage('Academic task data is not available yet.');
+      return;
+    }
 
     final linkedSessionCount = sessionController.countSessionsByTask(task.id);
 
@@ -230,6 +289,11 @@ class _AcademicTasksScreenState extends State<AcademicTasksScreen> {
       return;
     }
 
+    if (!_canModify(controller)) {
+      _showMessage('Academic task data is not available yet.');
+      return;
+    }
+
     final currentLinkedSessionCount = sessionController.countSessionsByTask(
       task.id,
     );
@@ -244,12 +308,12 @@ class _AcademicTasksScreenState extends State<AcademicTasksScreen> {
       hasLinkedSessions: sessionController.hasSessionsForTask,
     );
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          success ? 'Task deleted successfully.' : 'Unable to delete task.',
-        ),
-      ),
+    _showMessage(
+      success
+          ? controller.isBackendConnected
+                ? 'Task deletion submitted for synchronization.'
+                : 'Task deleted successfully.'
+          : controller.errorMessage ?? 'Unable to delete task.',
     );
   }
 
@@ -302,9 +366,7 @@ class _AcademicTasksScreenState extends State<AcademicTasksScreen> {
     SubjectController subjectController,
   ) {
     final textTheme = Theme.of(context).textTheme;
-
     final subjects = subjectController.subjects;
-
     final selectedSubjectId = controller.selectedSubjectId;
 
     final subjectFilter = DropdownButtonFormField<String>(
@@ -446,8 +508,32 @@ class _AcademicTasksScreenState extends State<AcademicTasksScreen> {
     );
   }
 
-  Widget _buildEmptyState(bool hasTasks) {
+  Widget _buildEmptyState(
+    AcademicTaskController controller,
+    SubjectController subjectController,
+  ) {
     final textTheme = Theme.of(context).textTheme;
+
+    final hasTasks = controller.totalTasks > 0;
+
+    final isEmptyCache =
+        controller.isBackendConnected && controller.isFromCache && !hasTasks;
+
+    final String title;
+    final String description;
+
+    if (hasTasks) {
+      title = 'No matching tasks';
+      description = 'Try changing your search or filters.';
+    } else if (isEmptyCache) {
+      title = 'No cached tasks';
+      description =
+          'No academic tasks are currently available in the local cache.';
+    } else {
+      title = 'No academic tasks yet';
+      description =
+          'Add your first academic task to start planning your studies.';
+    }
 
     return Center(
       child: Padding(
@@ -470,13 +556,13 @@ class _AcademicTasksScreenState extends State<AcademicTasksScreen> {
             ),
             const SizedBox(height: 20),
             Text(
-              hasTasks ? 'No matching tasks' : 'No academic tasks yet',
+              title,
               style: textTheme.titleLarge,
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 8),
             Text(
-              hasTasks ? 'Try changing your search or filters.' : 'Add your first academic task to start planning your studies.',
+              description,
               style: textTheme.bodyMedium?.copyWith(
                 color: AppColors.textSecondary,
               ),
@@ -491,12 +577,68 @@ class _AcademicTasksScreenState extends State<AcademicTasksScreen> {
               )
             else
               FilledButton.icon(
-                onPressed: _showAddTaskSheet,
+                onPressed:
+                    _canModify(controller) &&
+                        _canAccessSubjects(subjectController)
+                    ? _showAddTaskSheet
+                    : null,
                 icon: const Icon(Icons.add_rounded),
                 label: const Text('Add Task'),
               ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildLoadingState() {
+    return const Padding(
+      padding: EdgeInsets.all(40),
+      child: Column(
+        children: [
+          CircularProgressIndicator(),
+          SizedBox(height: 16),
+          Text('Loading tasks...'),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildErrorState(AcademicTaskController controller) {
+    final textTheme = Theme.of(context).textTheme;
+
+    return Padding(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        children: [
+          const Icon(
+            Icons.cloud_off_outlined,
+            size: 48,
+            color: AppColors.error,
+          ),
+          const SizedBox(height: 16),
+          Text(
+            'Unable to load tasks',
+            style: textTheme.titleLarge,
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 8),
+          Text(
+            controller.errorMessage ?? 'Unable to retrieve academic task data.',
+            textAlign: TextAlign.center,
+            style: textTheme.bodyMedium,
+          ),
+          const SizedBox(height: 16),
+          FilledButton.icon(
+            onPressed: controller.isLoading
+                ? null
+                : () {
+                    controller.retryLoading();
+                  },
+            icon: const Icon(Icons.refresh_rounded),
+            label: const Text('Retry'),
+          ),
+        ],
       ),
     );
   }
@@ -508,8 +650,10 @@ class _AcademicTasksScreenState extends State<AcademicTasksScreen> {
 
     final textTheme = Theme.of(context).textTheme;
     final tasks = controller.filteredTasks;
-
     final hasActiveFilters = _hasActiveFilters(controller);
+
+    final canAddTask =
+        _canModify(controller) && _canAccessSubjects(subjectController);
 
     final String sectionTitle;
 
@@ -526,7 +670,7 @@ class _AcademicTasksScreenState extends State<AcademicTasksScreen> {
         title: const Text('Academic Tasks'),
         actions: [
           IconButton(
-            onPressed: _showAddTaskSheet,
+            onPressed: canAddTask ? _showAddTaskSheet : null,
             tooltip: 'Add Task',
             icon: const Icon(Icons.add_circle_rounded),
             color: AppColors.primaryDark,
@@ -551,6 +695,19 @@ class _AcademicTasksScreenState extends State<AcademicTasksScreen> {
                         color: AppColors.textSecondary,
                       ),
                     ),
+                    if (controller.isBackendConnected) ...[
+                      const SizedBox(height: 12),
+                      TaskSyncStatus(controller: controller),
+                    ],
+                    if (!_canAccessSubjects(subjectController)) ...[
+                      const SizedBox(height: 12),
+                      Text(
+                        'Subject data is not available yet. Check the Subjects screen.',
+                        style: textTheme.bodySmall?.copyWith(
+                          color: AppColors.warning,
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 16),
                     TextField(
                       controller: _searchController,
@@ -614,9 +771,20 @@ class _AcademicTasksScreenState extends State<AcademicTasksScreen> {
                 ),
               ),
             ),
-            if (tasks.isEmpty)
+            if (controller.isBackendConnected &&
+                !controller.hasReceivedSnapshot &&
+                controller.isLoading)
+              SliverToBoxAdapter(child: _buildLoadingState())
+            else if (controller.isBackendConnected &&
+                !controller.hasReceivedSnapshot &&
+                controller.hasError)
+              SliverToBoxAdapter(child: _buildErrorState(controller))
+            else if (controller.isBackendConnected &&
+                !controller.hasReceivedSnapshot)
+              SliverToBoxAdapter(child: _buildLoadingState())
+            else if (tasks.isEmpty)
               SliverToBoxAdapter(
-                child: _buildEmptyState(controller.totalTasks > 0),
+                child: _buildEmptyState(controller, subjectController),
               )
             else
               SliverPadding(

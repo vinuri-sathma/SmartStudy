@@ -6,6 +6,7 @@ import '../../controllers/academic_task_controller.dart';
 import '../../controllers/subject_controller.dart';
 import '../../core/constants/app_colors.dart';
 import '../../models/academic_task.dart';
+import '../widgets/task_sync_status.dart';
 
 class TaskFormSheet extends StatefulWidget {
   final AcademicTaskController taskController;
@@ -29,6 +30,7 @@ class _TaskFormSheetState extends State<TaskFormSheet> {
   late final TextEditingController _titleController;
   late final TextEditingController _descriptionController;
   late final TextEditingController _durationController;
+  late final Listenable _dataListenable;
 
   String? _selectedSubjectId;
 
@@ -40,12 +42,43 @@ class _TaskFormSheetState extends State<TaskFormSheet> {
   TimeOfDay? _selectedTime;
 
   String? _errorMessage;
+  bool _isSubmitting = false;
 
   bool get isEditing => widget.task != null;
+
+  bool get _isTaskDataReady {
+    final controller = widget.taskController;
+
+    return !controller.isBackendConnected ||
+        (!controller.isLoading &&
+            controller.hasReceivedSnapshot &&
+            !controller.hasError);
+  }
+
+  bool get _isSubjectDataReady {
+    final controller = widget.subjectController;
+
+    return !controller.isBackendConnected ||
+        (!controller.isLoading &&
+            controller.hasReceivedSnapshot &&
+            !controller.hasError);
+  }
+
+  bool get _canSubmit {
+    return !_isSubmitting &&
+        _isTaskDataReady &&
+        _isSubjectDataReady &&
+        widget.subjectController.subjects.isNotEmpty;
+  }
 
   @override
   void initState() {
     super.initState();
+
+    _dataListenable = Listenable.merge([
+      widget.taskController,
+      widget.subjectController,
+    ]);
 
     final task = widget.task;
 
@@ -131,9 +164,24 @@ class _TaskFormSheetState extends State<TaskFormSheet> {
   }
 
   void _submitForm() {
+    if (_isSubmitting) {
+      return;
+    }
+
     FocusScope.of(context).unfocus();
 
+    if (!_isTaskDataReady || !_isSubjectDataReady) {
+      _showError('Academic data is not available. Please try again.');
+      return;
+    }
+
     if (!_formKey.currentState!.validate()) {
+      return;
+    }
+
+    if (isEditing &&
+        widget.taskController.getTaskById(widget.task!.id) == null) {
+      _showError('The selected task no longer exists.');
       return;
     }
 
@@ -182,6 +230,11 @@ class _TaskFormSheetState extends State<TaskFormSheet> {
       return;
     }
 
+    setState(() {
+      _isSubmitting = true;
+      _errorMessage = null;
+    });
+
     bool success;
 
     if (isEditing) {
@@ -210,11 +263,15 @@ class _TaskFormSheetState extends State<TaskFormSheet> {
     }
 
     if (!success) {
-      _showError(
-        isEditing
-            ? 'Unable to update task. Please check your details.'
-            : 'Unable to add task. Please check your details.',
-      );
+      setState(() {
+        _isSubmitting = false;
+        _errorMessage =
+            widget.taskController.errorMessage ??
+            (isEditing
+                ? 'Unable to update task. Please check your details.'
+                : 'Unable to add task. Please check your details.');
+      });
+
       return;
     }
 
@@ -253,8 +310,54 @@ class _TaskFormSheetState extends State<TaskFormSheet> {
     );
   }
 
+  Widget _buildDatabaseNotice() {
+    final textTheme = Theme.of(context).textTheme;
+
+    if (!widget.taskController.isBackendConnected &&
+        !widget.subjectController.isBackendConnected) {
+      return const SizedBox.shrink();
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (widget.taskController.isBackendConnected)
+          TaskSyncStatus(controller: widget.taskController),
+        if (!_isSubjectDataReady) ...[
+          const SizedBox(height: 8),
+          Text(
+            widget.subjectController.errorMessage ??
+                'Subject data is not available yet.',
+            style: textTheme.bodySmall?.copyWith(color: AppColors.error),
+          ),
+        ],
+        if (_isTaskDataReady &&
+            _isSubjectDataReady &&
+            widget.taskController.isBackendConnected) ...[
+          const SizedBox(height: 8),
+          Text(
+            'Changes will be submitted for synchronization.',
+            style: textTheme.bodySmall?.copyWith(
+              color: AppColors.textSecondary,
+            ),
+          ),
+        ],
+        const SizedBox(height: 20),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: _dataListenable,
+      builder: (context, child) {
+        return _buildForm(context);
+      },
+    );
+  }
+
+  Widget _buildForm(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
     final subjects = widget.subjectController.subjects;
 
@@ -287,16 +390,16 @@ class _TaskFormSheetState extends State<TaskFormSheet> {
                   ),
                   IconButton(
                     tooltip: 'Close',
-                    onPressed: () {
-                      Navigator.pop(context, false);
-                    },
+                    onPressed: _isSubmitting
+                        ? null
+                        : () {
+                            Navigator.pop(context, false);
+                          },
                     icon: const Icon(Icons.close_rounded),
                   ),
                 ],
               ),
-
               const SizedBox(height: 4),
-
               Text(
                 isEditing
                     ? 'Update your academic task details.'
@@ -305,11 +408,9 @@ class _TaskFormSheetState extends State<TaskFormSheet> {
                   color: AppColors.textSecondary,
                 ),
               ),
-
               const SizedBox(height: 24),
-
+              _buildDatabaseNotice(),
               _buildFieldLabel('Task Title *'),
-
               TextFormField(
                 controller: _titleController,
                 maxLength: 150,
@@ -327,12 +428,10 @@ class _TaskFormSheetState extends State<TaskFormSheet> {
                   return null;
                 },
               ),
-
               const SizedBox(height: 16),
-
               _buildFieldLabel('Subject *'),
-
               DropdownButtonFormField<String>(
+                key: ValueKey('task-subject-$validSubjectId'),
                 initialValue: validSubjectId,
                 isExpanded: true,
                 decoration: const InputDecoration(
@@ -345,7 +444,7 @@ class _TaskFormSheetState extends State<TaskFormSheet> {
                     child: Text(subject.name, overflow: TextOverflow.ellipsis),
                   );
                 }).toList(),
-                onChanged: subjects.isEmpty
+                onChanged: subjects.isEmpty || !_isSubjectDataReady
                     ? null
                     : (value) {
                         setState(() {
@@ -358,25 +457,27 @@ class _TaskFormSheetState extends State<TaskFormSheet> {
                     return 'Please select a subject.';
                   }
 
+                  if (widget.subjectController.getSubjectById(value) == null) {
+                    return 'Please select a valid subject.';
+                  }
+
                   return null;
                 },
               ),
-
               if (subjects.isEmpty)
                 Padding(
                   padding: const EdgeInsets.only(top: 8),
                   child: Text(
-                    'Please add a subject before creating a task.',
+                    _isSubjectDataReady
+                        ? 'Please add a subject before creating a task.'
+                        : 'Waiting for subject data.',
                     style: textTheme.bodySmall?.copyWith(
                       color: AppColors.error,
                     ),
                   ),
                 ),
-
               const SizedBox(height: 20),
-
               _buildFieldLabel('Task Type *'),
-
               DropdownButtonFormField<TaskType>(
                 initialValue: _selectedType,
                 isExpanded: true,
@@ -397,11 +498,8 @@ class _TaskFormSheetState extends State<TaskFormSheet> {
                   }
                 },
               ),
-
               const SizedBox(height: 20),
-
               _buildFieldLabel('Description'),
-
               TextFormField(
                 controller: _descriptionController,
                 maxLines: 3,
@@ -412,11 +510,8 @@ class _TaskFormSheetState extends State<TaskFormSheet> {
                   alignLabelWithHint: true,
                 ),
               ),
-
               const SizedBox(height: 16),
-
               _buildFieldLabel('Deadline Date *'),
-
               _buildPickerButton(
                 label: _selectedDate == null
                     ? 'Select date'
@@ -424,11 +519,8 @@ class _TaskFormSheetState extends State<TaskFormSheet> {
                 icon: Icons.calendar_today_outlined,
                 onPressed: _selectDate,
               ),
-
               const SizedBox(height: 20),
-
               _buildFieldLabel('Deadline Time *'),
-
               _buildPickerButton(
                 label: _selectedTime == null
                     ? 'Select time'
@@ -436,11 +528,8 @@ class _TaskFormSheetState extends State<TaskFormSheet> {
                 icon: Icons.access_time_rounded,
                 onPressed: _selectTime,
               ),
-
               const SizedBox(height: 20),
-
               _buildFieldLabel('Estimated Duration (minutes) *'),
-
               TextFormField(
                 controller: _durationController,
                 keyboardType: TextInputType.number,
@@ -464,11 +553,8 @@ class _TaskFormSheetState extends State<TaskFormSheet> {
                   return null;
                 },
               ),
-
               const SizedBox(height: 20),
-
               _buildFieldLabel('Importance *'),
-
               DropdownButtonFormField<TaskImportance>(
                 initialValue: _selectedImportance,
                 isExpanded: true,
@@ -489,11 +575,8 @@ class _TaskFormSheetState extends State<TaskFormSheet> {
                   }
                 },
               ),
-
               const SizedBox(height: 20),
-
               _buildFieldLabel('Difficulty *'),
-
               DropdownButtonFormField<TaskDifficulty>(
                 initialValue: _selectedDifficulty,
                 isExpanded: true,
@@ -514,9 +597,7 @@ class _TaskFormSheetState extends State<TaskFormSheet> {
                   }
                 },
               ),
-
               const SizedBox(height: 24),
-
               Container(
                 width: double.infinity,
                 padding: const EdgeInsets.all(14),
@@ -544,7 +625,6 @@ class _TaskFormSheetState extends State<TaskFormSheet> {
                   ],
                 ),
               ),
-
               if (_errorMessage != null) ...[
                 const SizedBox(height: 16),
                 Container(
@@ -562,28 +642,38 @@ class _TaskFormSheetState extends State<TaskFormSheet> {
                   ),
                 ),
               ],
-
               const SizedBox(height: 24),
-
               SizedBox(
                 width: double.infinity,
                 child: FilledButton.icon(
-                  onPressed: subjects.isEmpty ? null : _submitForm,
-                  icon: Icon(
-                    isEditing ? Icons.save_outlined : Icons.add_rounded,
+                  onPressed: _canSubmit ? _submitForm : null,
+                  icon: _isSubmitting
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : Icon(
+                          isEditing ? Icons.save_outlined : Icons.add_rounded,
+                        ),
+                  label: Text(
+                    _isSubmitting
+                        ? 'Submitting...'
+                        : isEditing
+                        ? 'Save Changes'
+                        : 'Add Task',
                   ),
-                  label: Text(isEditing ? 'Save Changes' : 'Add Task'),
                 ),
               ),
-
               const SizedBox(height: 12),
-
               SizedBox(
                 width: double.infinity,
                 child: OutlinedButton(
-                  onPressed: () {
-                    Navigator.pop(context, false);
-                  },
+                  onPressed: _isSubmitting
+                      ? null
+                      : () {
+                          Navigator.pop(context, false);
+                        },
                   child: const Text('Cancel'),
                 ),
               ),
