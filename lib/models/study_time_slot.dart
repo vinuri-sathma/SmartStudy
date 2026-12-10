@@ -11,6 +11,24 @@ class StudyTimeSlot {
     required this.endMinutes,
   });
 
+  factory StudyTimeSlot.fromFirestore(Map<String, dynamic> data) {
+    return StudyTimeSlot(
+      id: data['id'] as String,
+      weekday: data['weekday'] as int,
+      startMinutes: data['startMinutes'] as int,
+      endMinutes: data['endMinutes'] as int,
+    );
+  }
+
+  Map<String, dynamic> toFirestore() {
+    return {
+      'id': id,
+      'weekday': weekday,
+      'startMinutes': startMinutes,
+      'endMinutes': endMinutes,
+    };
+  }
+
   int get durationInMinutes => endMinutes - startMinutes;
 
   String get dayName {

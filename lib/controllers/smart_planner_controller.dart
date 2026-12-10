@@ -113,7 +113,9 @@ class SmartPlannerController extends ChangeNotifier {
           (!_taskController.isLoading &&
               _taskController.hasReceivedSnapshot &&
               !_taskController.hasError)) &&
-      _sessionController.canModifySessions;
+      _sessionController.canModifySessions &&
+      _preferencesController.canModifyPreferences &&
+      !_preferencesController.hasPendingWrites;
 
   bool get canGenerate =>
       isAcademicDataReady &&
@@ -349,7 +351,8 @@ class SmartPlannerController extends ChangeNotifier {
     }
 
     if (!isAcademicDataReady) {
-      _errorMessage = 'Academic or study session data is not available yet.';
+      _errorMessage =
+          'Academic data or saved study preferences are not ready yet.';
       notifyListeners();
       return false;
     }
@@ -415,7 +418,8 @@ class SmartPlannerController extends ChangeNotifier {
     _clearMessages();
 
     if (!isAcademicDataReady) {
-      _errorMessage = 'Academic or study session data is not available yet.';
+      _errorMessage =
+          'Academic data or saved study preferences are not ready yet.';
       notifyListeners();
       return false;
     }

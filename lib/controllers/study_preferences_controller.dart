@@ -1,10 +1,16 @@
+import 'dart:async';
+
 import 'package:clock/clock.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
 
 import '../models/study_preferences.dart';
 import '../models/study_time_slot.dart';
+import '../services/study_preferences_service.dart';
 
 class StudyPreferencesController extends ChangeNotifier {
+  final StudyPreferencesService? service;
+
   StudyPreferences _preferences = StudyPreferences(
     availableDays: [],
     timeSlots: [],
@@ -13,12 +19,28 @@ class StudyPreferencesController extends ChangeNotifier {
 
   late StudyPreferences _savedPreferences;
 
-  StudyPreferencesController() {
-    _savedPreferences = _preferences;
-  }
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _subscription;
 
   bool _hasUnsavedChanges = false;
+  bool _isLoading = false;
+  bool _isFromCache = false;
+  bool _hasPendingWrites = false;
+  bool _hasReceivedSnapshot = false;
+  bool _disposed = false;
+  bool _isRetrying = false;
+
   int _nextId = 1;
+  int _pendingOperations = 0;
+
+  String? _errorMessage;
+
+  StudyPreferencesController({this.service}) {
+    _savedPreferences = _preferences;
+
+    if (service != null) {
+      _subscribeToPreferences();
+    }
+  }
 
   StudyPreferences get preferences => _preferences;
 
@@ -42,6 +64,168 @@ class StudyPreferencesController extends ChangeNotifier {
 
   bool get hasUnsavedChanges => _hasUnsavedChanges;
 
+  bool get isLoading => _isLoading;
+
+  bool get isFromCache => _isFromCache;
+
+  bool get hasPendingWrites => _hasPendingWrites || _pendingOperations > 0;
+
+  bool get hasReceivedSnapshot => _hasReceivedSnapshot;
+
+  bool get isBackendConnected => service != null;
+
+  String? get errorMessage => _errorMessage;
+
+  bool get hasError => _errorMessage != null;
+
+  bool get canModifyPreferences {
+    return !_disposed &&
+        !_isLoading &&
+        (service == null || (_hasReceivedSnapshot && !hasError));
+  }
+
+  void _notifySafely() {
+    if (!_disposed) {
+      notifyListeners();
+    }
+  }
+
+  void _subscribeToPreferences() {
+    final preferencesService = service;
+
+    if (preferencesService == null || _disposed) {
+      return;
+    }
+
+    _isLoading = true;
+
+    _subscription = preferencesService.watchPreferencesSnapshots().listen(
+      _handleSnapshot,
+      onError: (Object error) {
+        if (_disposed) {
+          return;
+        }
+
+        _isLoading = false;
+        _errorMessage = _getErrorMessage(error);
+
+        _notifySafely();
+      },
+    );
+  }
+
+  bool _samePreferences(StudyPreferences first, StudyPreferences second) {
+    if (!first.updatedAt.isAtSameMomentAs(second.updatedAt)) {
+      return false;
+    }
+
+    if (!listEquals(first.availableDays, second.availableDays)) {
+      return false;
+    }
+
+    if (first.timeSlots.length != second.timeSlots.length) {
+      return false;
+    }
+
+    for (var index = 0; index < first.timeSlots.length; index++) {
+      final firstSlot = first.timeSlots[index];
+      final secondSlot = second.timeSlots[index];
+
+      if (firstSlot.id != secondSlot.id ||
+          firstSlot.weekday != secondSlot.weekday ||
+          firstSlot.startMinutes != secondSlot.startMinutes ||
+          firstSlot.endMinutes != secondSlot.endMinutes) {
+        return false;
+      }
+    }
+
+    return true;
+  }
+
+  void _handleSnapshot(DocumentSnapshot<Map<String, dynamic>> snapshot) {
+    if (_disposed) {
+      return;
+    }
+
+    try {
+      final data = snapshot.data();
+
+      final StudyPreferences receivedPreferences;
+
+      if (snapshot.exists && data != null) {
+        receivedPreferences = StudyPreferences.fromFirestore(data);
+      } else {
+        receivedPreferences = StudyPreferences(
+          availableDays: [],
+          timeSlots: [],
+          updatedAt: DateTime.fromMillisecondsSinceEpoch(0),
+        );
+      }
+
+      if (!_samePreferences(_savedPreferences, receivedPreferences)) {
+        _savedPreferences = receivedPreferences;
+
+        if (!_hasUnsavedChanges) {
+          _preferences = _savedPreferences;
+        }
+      }
+
+      _isFromCache = snapshot.metadata.isFromCache;
+      _hasPendingWrites = snapshot.metadata.hasPendingWrites;
+      _hasReceivedSnapshot = true;
+      _isLoading = false;
+
+      _notifySafely();
+    } catch (error) {
+      _isLoading = false;
+      _errorMessage = _getErrorMessage(error);
+
+      _notifySafely();
+    }
+  }
+
+  Future<void> retryLoading() async {
+    if (service == null || _disposed || _isRetrying) {
+      return;
+    }
+
+    _isRetrying = true;
+    _isLoading = true;
+
+    _notifySafely();
+
+    try {
+      await _subscription?.cancel();
+
+      if (_disposed) {
+        return;
+      }
+
+      _errorMessage = null;
+
+      _subscribeToPreferences();
+    } catch (error) {
+      if (!_disposed) {
+        _isLoading = false;
+        _errorMessage = _getErrorMessage(error);
+      }
+    } finally {
+      _isRetrying = false;
+
+      _notifySafely();
+    }
+  }
+
+  void clearError() {
+    if (_errorMessage == null) {
+      return;
+    }
+
+    _errorMessage = null;
+
+    _notifySafely();
+  }
+
   bool _isValidWeekday(int weekday) {
     return weekday >= DateTime.monday && weekday <= DateTime.sunday;
   }
@@ -58,11 +242,12 @@ class StudyPreferencesController extends ChangeNotifier {
     _preferences = preferences.copyWith(updatedAt: clock.now());
 
     _hasUnsavedChanges = true;
-    notifyListeners();
+
+    _notifySafely();
   }
 
   bool setDayAvailability(int weekday, bool isAvailable) {
-    if (!_isValidWeekday(weekday)) {
+    if (!canModifyPreferences || !_isValidWeekday(weekday)) {
       return false;
     }
 
@@ -88,7 +273,7 @@ class StudyPreferencesController extends ChangeNotifier {
   }
 
   bool toggleDayAvailability(int weekday) {
-    if (!_isValidWeekday(weekday)) {
+    if (!canModifyPreferences || !_isValidWeekday(weekday)) {
       return false;
     }
 
@@ -130,6 +315,10 @@ class StudyPreferencesController extends ChangeNotifier {
     required int endMinutes,
     String? excludedSlotId,
   }) {
+    if (!canModifyPreferences) {
+      return 'Study preferences data is not available yet.';
+    }
+
     if (!_isValidWeekday(weekday)) {
       return 'Please select a valid study day.';
     }
@@ -166,6 +355,10 @@ class StudyPreferencesController extends ChangeNotifier {
     required int startMinutes,
     required int endMinutes,
   }) {
+    if (!canModifyPreferences) {
+      return false;
+    }
+
     final validationError = validateTimeSlot(
       weekday: weekday,
       startMinutes: startMinutes,
@@ -177,7 +370,7 @@ class StudyPreferencesController extends ChangeNotifier {
     }
 
     final slot = StudyTimeSlot(
-      id: 'slot_${_nextId++}',
+      id: service?.generateTimeSlotId() ?? 'slot_${_nextId++}',
       weekday: weekday,
       startMinutes: startMinutes,
       endMinutes: endMinutes,
@@ -196,6 +389,10 @@ class StudyPreferencesController extends ChangeNotifier {
     required int startMinutes,
     required int endMinutes,
   }) {
+    if (!canModifyPreferences) {
+      return false;
+    }
+
     final index = _preferences.timeSlots.indexWhere((slot) => slot.id == id);
 
     if (index == -1) {
@@ -227,6 +424,10 @@ class StudyPreferencesController extends ChangeNotifier {
   }
 
   bool deleteTimeSlot(String id) {
+    if (!canModifyPreferences) {
+      return false;
+    }
+
     final index = _preferences.timeSlots.indexWhere((slot) => slot.id == id);
 
     if (index == -1) {
@@ -243,28 +444,98 @@ class StudyPreferencesController extends ChangeNotifier {
   }
 
   bool savePreferences() {
+    if (!canModifyPreferences) {
+      return false;
+    }
+
     if (!_hasUnsavedChanges) {
       return true;
     }
 
-    _preferences = _preferences.copyWith(updatedAt: clock.now());
+    final updatedPreferences = _preferences.copyWith(updatedAt: clock.now());
 
-    _savedPreferences = _preferences;
+    _preferences = updatedPreferences;
     _hasUnsavedChanges = false;
+    _errorMessage = null;
 
-    notifyListeners();
+    final preferencesService = service;
+
+    if (preferencesService == null) {
+      _savedPreferences = updatedPreferences;
+
+      _notifySafely();
+    } else {
+      _pendingOperations++;
+
+      _notifySafely();
+
+      unawaited(_performSave(preferencesService, updatedPreferences));
+    }
 
     return true;
   }
 
+  Future<void> _performSave(
+    StudyPreferencesService preferencesService,
+    StudyPreferences submittedPreferences,
+  ) async {
+    try {
+      await preferencesService.savePreferences(submittedPreferences);
+    } catch (error) {
+      if (!_disposed) {
+        if (!_hasUnsavedChanges &&
+            identical(_preferences, submittedPreferences)) {
+          _hasUnsavedChanges = true;
+        }
+
+        _errorMessage = _getErrorMessage(error);
+      }
+    } finally {
+      _pendingOperations--;
+
+      _notifySafely();
+    }
+  }
+
   void discardChanges() {
-    if (!_hasUnsavedChanges) {
+    if (_disposed || !_hasUnsavedChanges) {
       return;
     }
 
     _preferences = _savedPreferences;
     _hasUnsavedChanges = false;
 
-    notifyListeners();
+    _notifySafely();
+  }
+
+  String _getErrorMessage(Object error) {
+    if (error is FirebaseException) {
+      return switch (error.code) {
+        'permission-denied' =>
+          'You do not have permission to access study preferences.',
+        'unauthenticated' =>
+          'Please sign in again to access study preferences.',
+        'unavailable' => 'The database is temporarily unavailable.',
+        'not-found' => 'The study preferences document could not be found.',
+        'deadline-exceeded' => 'The database operation timed out.',
+        'resource-exhausted' => 'The database usage limit has been reached.',
+        _ => 'Unable to complete the study preferences database operation.',
+      };
+    }
+
+    return 'Unable to process study preferences data.';
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+
+    final subscription = _subscription;
+
+    if (subscription != null) {
+      unawaited(subscription.cancel());
+    }
+
+    super.dispose();
   }
 }

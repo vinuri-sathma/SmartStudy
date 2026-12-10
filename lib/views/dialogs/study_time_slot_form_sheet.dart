@@ -122,6 +122,29 @@ class _StudyTimeSlotFormSheetState extends State<StudyTimeSlotFormSheet> {
   }
 
   void _submitForm() {
+    final original = widget.timeSlot;
+    final current = original == null
+        ? null
+        : widget.controller.getTimeSlotById(original.id);
+    if (original != null &&
+        (current == null ||
+            current.weekday != original.weekday ||
+            current.startMinutes != original.startMinutes ||
+            current.endMinutes != original.endMinutes)) {
+      setState(
+        () => _errorMessage =
+            'This time slot has changed. Close and reopen the form.',
+      );
+      return;
+    }
+    if (!widget.controller.canModifyPreferences ||
+        (_selectedWeekday != null &&
+            !widget.controller.availableDays.contains(_selectedWeekday))) {
+      setState(
+        () => _errorMessage = 'Study day or preferences are not available.',
+      );
+      return;
+    }
     setState(() {
       _errorMessage = null;
     });

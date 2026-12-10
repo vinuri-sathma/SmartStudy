@@ -1,3 +1,5 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+
 import 'study_time_slot.dart';
 
 class StudyPreferences {
@@ -11,6 +13,28 @@ class StudyPreferences {
     required this.updatedAt,
   }) : availableDays = List<int>.unmodifiable(availableDays),
        timeSlots = List<StudyTimeSlot>.unmodifiable(timeSlots);
+
+  factory StudyPreferences.fromFirestore(Map<String, dynamic> data) {
+    return StudyPreferences(
+      availableDays: List<int>.from(data['availableDays'] as List),
+      timeSlots: (data['timeSlots'] as List).map((slot) {
+        return StudyTimeSlot.fromFirestore(
+          Map<String, dynamic>.from(slot as Map),
+        );
+      }).toList(),
+      updatedAt: (data['updatedAt'] as Timestamp).toDate(),
+    );
+  }
+
+  Map<String, dynamic> toFirestore() {
+    return {
+      'availableDays': availableDays,
+      'timeSlots': timeSlots.map((slot) {
+        return slot.toFirestore();
+      }).toList(),
+      'updatedAt': Timestamp.fromDate(updatedAt),
+    };
+  }
 
   bool isDayAvailable(int weekday) {
     return availableDays.contains(weekday);

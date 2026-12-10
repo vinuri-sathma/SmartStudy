@@ -169,7 +169,14 @@ class SettingsScreen extends StatelessWidget {
     final controller = context.read<StudyPreferencesController>();
 
     if (controller.savePreferences()) {
-      _showMessage(context, 'Study preferences saved for this app session.');
+      _showMessage(
+        context,
+        controller.isBackendConnected
+            ? 'Study preferences submitted for synchronization.'
+            : 'Study preferences saved for this app session.',
+      );
+    } else {
+      _showMessage(context, 'Study preferences are not ready to save.');
     }
   }
 
@@ -221,6 +228,13 @@ class SettingsScreen extends StatelessWidget {
     final authController = context.read<AuthController>();
     final preferencesController = context.read<StudyPreferencesController>();
 
+    if (preferencesController.hasPendingWrites) {
+      _showMessage(
+        context,
+        'Wait for preferences synchronization before logging out.',
+      );
+      return;
+    }
     if (authController.isLoading || !authController.isAuthenticated) {
       return;
     }
@@ -233,14 +247,11 @@ class SettingsScreen extends StatelessWidget {
         return AlertDialog(
           title: const Text('Logout?'),
           content: Text(
-            hasUnsavedChanges
-                ? 'You have unsaved study preferences. '
-                      'These changes will be lost if you log out. '
-                      'Study data is currently stored only for this '
-                      'app session.'
-                : 'Are you sure you want to log out of SmartStudy? '
-                      'Study data is currently stored only for this '
-                      'app session.',
+            preferencesController.hasPendingWrites
+                ? 'Study preferences are pending synchronization. Please wait before logging out.'
+                : hasUnsavedChanges
+                ? 'You have unsaved study preferences. These changes will be lost if you log out.'
+                : 'Are you sure you want to log out of SmartStudy?',
           ),
           actions: [
             TextButton(
@@ -261,6 +272,7 @@ class SettingsScreen extends StatelessWidget {
       return;
     }
 
+    if (preferencesController.hasPendingWrites) return;
     final navigator = Navigator.of(context, rootNavigator: true);
     final messenger = ScaffoldMessenger.of(context);
 
@@ -419,9 +431,11 @@ class SettingsScreen extends StatelessWidget {
                       : AppColors.textSecondary,
                   fontWeight: FontWeight.w500,
                 ),
-                onSelected: (value) {
-                  controller.setDayAvailability(entry.key, value);
-                },
+                onSelected: !controller.canModifyPreferences
+                    ? null
+                    : (value) {
+                        controller.setDayAvailability(entry.key, value);
+                      },
               );
             }).toList(),
           ),
@@ -505,7 +519,7 @@ class SettingsScreen extends StatelessWidget {
             children: [
               IconButton(
                 tooltip: 'Edit time slot',
-                onPressed: isActive
+                onPressed: isActive && controller.canModifyPreferences
                     ? () => _showEditTimeSlotSheet(context, slot)
                     : null,
                 icon: const Icon(Icons.edit_outlined),
@@ -513,7 +527,9 @@ class SettingsScreen extends StatelessWidget {
               ),
               IconButton(
                 tooltip: 'Delete time slot',
-                onPressed: () => _confirmDeleteTimeSlot(context, slot),
+                onPressed: controller.canModifyPreferences
+                    ? () => _confirmDeleteTimeSlot(context, slot)
+                    : null,
                 icon: const Icon(Icons.delete_outline),
                 color: AppColors.error,
               ),
@@ -555,7 +571,9 @@ class SettingsScreen extends StatelessWidget {
               ),
               IconButton(
                 tooltip: 'Add time slot',
-                onPressed: controller.availableDays.isEmpty
+                onPressed:
+                    !controller.canModifyPreferences ||
+                        controller.availableDays.isEmpty
                     ? null
                     : () => _showAddTimeSlotSheet(context),
                 icon: const Icon(Icons.add_circle_outline_rounded),
@@ -608,37 +626,44 @@ class SettingsScreen extends StatelessWidget {
   }
 
   Widget _buildSynchronizationSection(BuildContext context) {
-    final textTheme = Theme.of(context).textTheme;
-
+    final controller = context.watch<StudyPreferencesController>();
+    final String status;
+    if (!controller.isBackendConnected) {
+      status = 'Data synchronization not connected';
+    } else if (controller.hasError) {
+      status = controller.errorMessage!;
+    } else if (controller.isLoading || !controller.hasReceivedSnapshot) {
+      status = 'Loading study preferences...';
+    } else if (controller.hasPendingWrites) {
+      status = 'Study preferences pending synchronization';
+    } else if (controller.isFromCache) {
+      status = 'Showing cached study preferences';
+    } else {
+      status = 'Study preferences synchronized';
+    }
     return _buildSectionContainer(
       child: Row(
         children: [
-          Container(
-            width: 44,
-            height: 44,
-            decoration: BoxDecoration(
-              color: AppColors.background,
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: const Icon(
-              Icons.sync_rounded,
-              color: AppColors.textSecondary,
-            ),
-          ),
+          const Icon(Icons.sync_rounded),
           const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Sync Status', style: textTheme.titleMedium),
-                const SizedBox(height: 4),
                 Text(
-                  'Data synchronization not connected',
-                  style: textTheme.bodySmall,
+                  'Sync Status',
+                  style: Theme.of(context).textTheme.titleMedium,
                 ),
+                Text(status),
               ],
             ),
           ),
+          if (controller.hasError)
+            IconButton(
+              tooltip: 'Retry synchronization',
+              onPressed: () => controller.retryLoading(),
+              icon: const Icon(Icons.refresh),
+            ),
         ],
       ),
     );
@@ -653,7 +678,11 @@ class SettingsScreen extends StatelessWidget {
     final isLoading = authController.isLoading;
 
     return PopScope<Object?>(
-      canPop: !controller.hasUnsavedChanges && !isLoading,
+      canPop:
+          !controller.hasUnsavedChanges &&
+          !isLoading &&
+          controller.canModifyPreferences &&
+          !controller.hasPendingWrites,
       onPopInvokedWithResult: (didPop, result) {
         _handleBackNavigation(context, didPop);
       },
@@ -680,6 +709,9 @@ class SettingsScreen extends StatelessWidget {
                   _buildProfileSection(context, authController),
                   const SizedBox(height: 24),
                   Text('Study Preferences', style: textTheme.titleLarge),
+                  if (controller.isBackendConnected &&
+                      !controller.canModifyPreferences)
+                    _buildSynchronizationSection(context),
                   const SizedBox(height: 12),
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -726,7 +758,11 @@ class SettingsScreen extends StatelessWidget {
                   SizedBox(
                     width: double.infinity,
                     child: FilledButton(
-                      onPressed: controller.hasUnsavedChanges && !isLoading
+                      onPressed:
+                          controller.hasUnsavedChanges &&
+                              !isLoading &&
+                              controller.canModifyPreferences &&
+                              !controller.hasPendingWrites
                           ? () => _savePreferences(context)
                           : null,
                       child: const Text('Save Preferences'),
