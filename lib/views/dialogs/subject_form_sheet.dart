@@ -22,8 +22,19 @@ class _SubjectFormSheetState extends State<SubjectFormSheet> {
   late int _selectedColor;
 
   String? _formError;
+  bool _isSubmitting = false;
 
   bool get _isEditing => widget.subject != null;
+
+  bool get _canSubmit {
+    final controller = widget.controller;
+
+    return !_isSubmitting &&
+        (!controller.isBackendConnected ||
+            (!controller.isLoading &&
+                controller.hasReceivedSnapshot &&
+                !controller.hasError));
+  }
 
   static const Map<int, String> _availableColors = {
     0xFF6C63FF: 'Purple',
@@ -53,23 +64,51 @@ class _SubjectFormSheetState extends State<SubjectFormSheet> {
   }
 
   void _submitForm() {
+    if (_isSubmitting) {
+      return;
+    }
+
     if (!_formKey.currentState!.validate()) {
+      return;
+    }
+
+    final controller = widget.controller;
+
+    if (!_canSubmit) {
+      setState(() {
+        _formError =
+            controller.errorMessage ?? 'Subject data is not available yet.';
+      });
+
       return;
     }
 
     final name = _nameController.text.trim();
 
+    if (_isEditing && controller.getSubjectById(widget.subject!.id) == null) {
+      setState(() {
+        _formError = 'The selected subject no longer exists.';
+      });
+
+      return;
+    }
+
+    setState(() {
+      _isSubmitting = true;
+      _formError = null;
+    });
+
     final bool success;
 
     if (_isEditing) {
-      success = widget.controller.updateSubject(
+      success = controller.updateSubject(
         id: widget.subject!.id,
         name: name,
         difficulty: _selectedDifficulty,
         colorValue: _selectedColor,
       );
     } else {
-      success = widget.controller.addSubject(
+      success = controller.addSubject(
         name: name,
         difficulty: _selectedDifficulty,
         colorValue: _selectedColor,
@@ -78,7 +117,10 @@ class _SubjectFormSheetState extends State<SubjectFormSheet> {
 
     if (!success) {
       setState(() {
-        _formError = 'Unable to save subject. Check for duplicate names.';
+        _isSubmitting = false;
+        _formError =
+            controller.errorMessage ??
+            'Unable to save subject. Check for duplicate names.';
       });
 
       return;
@@ -90,7 +132,17 @@ class _SubjectFormSheetState extends State<SubjectFormSheet> {
 
   @override
   Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: widget.controller,
+      builder: (context, child) {
+        return _buildForm(context);
+      },
+    );
+  }
+
+  Widget _buildForm(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
+    final controller = widget.controller;
 
     return SafeArea(
       child: SingleChildScrollView(
@@ -132,6 +184,10 @@ class _SubjectFormSheetState extends State<SubjectFormSheet> {
                   color: AppColors.textSecondary,
                 ),
               ),
+              if (controller.isBackendConnected) ...[
+                const SizedBox(height: 16),
+                _buildDatabaseNotice(context),
+              ],
               const SizedBox(height: 24),
               Text('Subject Name *', style: textTheme.titleMedium),
               const SizedBox(height: 8),
@@ -252,7 +308,7 @@ class _SubjectFormSheetState extends State<SubjectFormSheet> {
               ],
               const SizedBox(height: 28),
               ElevatedButton(
-                onPressed: _submitForm,
+                onPressed: _canSubmit ? _submitForm : null,
                 child: Text(_isEditing ? 'Save Changes' : 'Add Subject'),
               ),
               const SizedBox(height: 8),
@@ -265,6 +321,55 @@ class _SubjectFormSheetState extends State<SubjectFormSheet> {
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildDatabaseNotice(BuildContext context) {
+    final controller = widget.controller;
+
+    final IconData icon;
+    final Color color;
+    final String message;
+
+    if (controller.hasError) {
+      icon = Icons.error_outline_rounded;
+      color = AppColors.error;
+      message =
+          controller.errorMessage ?? 'Subject data is currently unavailable.';
+    } else if (controller.isLoading || !controller.hasReceivedSnapshot) {
+      icon = Icons.sync_rounded;
+      color = AppColors.primaryDark;
+      message = 'Waiting for subject data to load.';
+    } else if (controller.isFromCache || controller.hasPendingWrites) {
+      icon = Icons.cloud_upload_outlined;
+      color = AppColors.warning;
+      message =
+          'Changes may remain pending until synchronization is completed.';
+    } else {
+      icon = Icons.info_outline_rounded;
+      color = AppColors.primaryDark;
+      message = 'Your changes will be submitted for database synchronization.';
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        children: [
+          Icon(icon, color: color, size: 20),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              message,
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: color),
+            ),
+          ),
+        ],
       ),
     );
   }

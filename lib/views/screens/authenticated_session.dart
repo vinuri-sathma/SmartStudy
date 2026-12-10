@@ -2,21 +2,32 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../controllers/academic_task_controller.dart';
+import '../../controllers/auth_controller.dart';
 import '../../controllers/smart_planner_controller.dart';
 import '../../controllers/study_preferences_controller.dart';
 import '../../controllers/study_session_controller.dart';
 import '../../controllers/subject_controller.dart';
+import '../../services/subject_service.dart';
 import 'main_navigation_screen.dart';
 
 class AuthenticatedSession extends StatelessWidget {
-  const AuthenticatedSession({super.key});
+  final bool enableFirestore;
+
+  const AuthenticatedSession({super.key, this.enableFirestore = false});
 
   @override
   Widget build(BuildContext context) {
     return MultiProvider(
       providers: [
         ChangeNotifierProvider(
-          create: (_) => SubjectController(loadSampleData: false),
+          create: (context) {
+            final userId = context.read<AuthController>().userId;
+
+            return SubjectController(
+              loadSampleData: false,
+              service: enableFirestore ? SubjectService(userId: userId) : null,
+            );
+          },
         ),
         ChangeNotifierProvider(create: (_) => AcademicTaskController()),
         ChangeNotifierProvider(

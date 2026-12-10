@@ -1,3 +1,5 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+
 enum SubjectDifficulty { easy, medium, hard }
 
 class Subject {
@@ -23,6 +25,27 @@ class Subject {
       SubjectDifficulty.medium => 'Medium',
       SubjectDifficulty.hard => 'Hard',
     };
+  }
+
+  Map<String, dynamic> toFirestore() {
+    return {
+      'name': name,
+      'difficulty': difficulty.name,
+      'colorValue': colorValue,
+      'createdAt': Timestamp.fromDate(createdAt),
+      'updatedAt': Timestamp.fromDate(updatedAt),
+    };
+  }
+
+  factory Subject.fromFirestore(String id, Map<String, dynamic> data) {
+    return Subject(
+      id: id,
+      name: data['name'] as String,
+      difficulty: SubjectDifficulty.values.byName(data['difficulty'] as String),
+      colorValue: data['colorValue'] as int,
+      createdAt: (data['createdAt'] as Timestamp).toDate(),
+      updatedAt: (data['updatedAt'] as Timestamp).toDate(),
+    );
   }
 
   Subject copyWith({

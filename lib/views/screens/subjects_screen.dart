@@ -1,13 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../controllers/academic_task_controller.dart';
 import '../../controllers/subject_controller.dart';
 import '../../core/constants/app_colors.dart';
-import '../widgets/subject_card.dart';
-import '../dialogs/subject_form_sheet.dart';
 import '../../models/subject.dart';
 import '../dialogs/subject_details_sheet.dart';
-import '../../controllers/academic_task_controller.dart';
+import '../dialogs/subject_form_sheet.dart';
+import '../widgets/subject_card.dart';
 
 class SubjectsScreen extends StatefulWidget {
   const SubjectsScreen({super.key});
@@ -25,6 +25,13 @@ class _SubjectsScreenState extends State<SubjectsScreen> {
     super.dispose();
   }
 
+  bool _canModify(SubjectController controller) {
+    return !controller.isBackendConnected ||
+        (!controller.isLoading &&
+            controller.hasReceivedSnapshot &&
+            !controller.hasError);
+  }
+
   void _showMessage(BuildContext context, String message) {
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text(message)));
@@ -32,6 +39,11 @@ class _SubjectsScreenState extends State<SubjectsScreen> {
 
   Future<void> _showAddSubjectSheet(BuildContext context) async {
     final controller = context.read<SubjectController>();
+
+    if (!_canModify(controller)) {
+      _showMessage(context, 'Subject data is not available yet.');
+      return;
+    }
 
     final result = await showModalBottomSheet<bool>(
       context: context,
@@ -54,7 +66,12 @@ class _SubjectsScreenState extends State<SubjectsScreen> {
       _searchController.clear();
       controller.setSearchQuery('');
 
-      _showMessage(context, 'Subject added successfully.');
+      _showMessage(
+        context,
+        controller.isBackendConnected
+            ? 'Subject creation submitted for synchronization.'
+            : 'Subject added successfully.',
+      );
     }
   }
 
@@ -82,6 +99,11 @@ class _SubjectsScreenState extends State<SubjectsScreen> {
   ) async {
     final controller = context.read<SubjectController>();
 
+    if (!_canModify(controller)) {
+      _showMessage(context, 'Subject data is not available yet.');
+      return;
+    }
+
     final result = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
@@ -103,7 +125,12 @@ class _SubjectsScreenState extends State<SubjectsScreen> {
       _searchController.clear();
       controller.setSearchQuery('');
 
-      _showMessage(context, 'Subject updated successfully.');
+      _showMessage(
+        context,
+        controller.isBackendConnected
+            ? 'Subject update submitted for synchronization.'
+            : 'Subject updated successfully.',
+      );
     }
   }
 
@@ -156,8 +183,12 @@ class _SubjectsScreenState extends State<SubjectsScreen> {
     Subject subject,
   ) async {
     final controller = context.read<SubjectController>();
-
     final taskController = context.read<AcademicTaskController>();
+
+    if (!_canModify(controller)) {
+      _showMessage(context, 'Subject data is not available yet.');
+      return;
+    }
 
     final linkedTaskCount = taskController.countTasksBySubject(subject.id);
 
@@ -213,6 +244,11 @@ class _SubjectsScreenState extends State<SubjectsScreen> {
       return;
     }
 
+    if (!_canModify(controller)) {
+      _showMessage(context, 'Subject data is not available yet.');
+      return;
+    }
+
     final updatedLinkedTaskCount = taskController.countTasksBySubject(
       subject.id,
     );
@@ -229,9 +265,17 @@ class _SubjectsScreenState extends State<SubjectsScreen> {
     );
 
     if (success) {
-      _showMessage(context, 'Subject deleted successfully.');
+      _showMessage(
+        context,
+        controller.isBackendConnected
+            ? 'Subject deletion submitted for synchronization.'
+            : 'Subject deleted successfully.',
+      );
     } else {
-      _showMessage(context, 'Unable to delete subject.');
+      _showMessage(
+        context,
+        controller.errorMessage ?? 'Unable to delete subject.',
+      );
     }
   }
 
@@ -253,7 +297,9 @@ class _SubjectsScreenState extends State<SubjectsScreen> {
                 backgroundColor: AppColors.primaryDark,
                 foregroundColor: AppColors.surface,
               ),
-              onPressed: () => _showAddSubjectSheet(context),
+              onPressed: _canModify(controller)
+                  ? () => _showAddSubjectSheet(context)
+                  : null,
               icon: const Icon(Icons.add_rounded),
             ),
           ),
@@ -274,8 +320,11 @@ class _SubjectsScreenState extends State<SubjectsScreen> {
                       color: AppColors.textSecondary,
                     ),
                   ),
+                  if (controller.isBackendConnected) ...[
+                    const SizedBox(height: 12),
+                    _buildSynchronizationStatus(context, controller),
+                  ],
                   const SizedBox(height: 20),
-
                   TextField(
                     controller: _searchController,
                     onChanged: controller.setSearchQuery,
@@ -294,7 +343,6 @@ class _SubjectsScreenState extends State<SubjectsScreen> {
                           : null,
                     ),
                   ),
-
                   const SizedBox(height: 16),
                   _buildSummaryCard(context, controller.totalSubjects),
                   const SizedBox(height: 24),
@@ -318,30 +366,177 @@ class _SubjectsScreenState extends State<SubjectsScreen> {
               ),
             ),
             Expanded(
-              child: subjects.isEmpty
-                  ? _buildEmptyState(
-                      context,
-                      controller.searchQuery.trim().isNotEmpty,
-                    )
-                  : ListView.separated(
-                      padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-                      itemCount: subjects.length,
-                      separatorBuilder: (context, index) =>
-                          const SizedBox(height: 12),
+              child: _buildSubjectContent(context, controller, subjects),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
-                      itemBuilder: (context, index) {
-                        final subject = subjects[index];
+  Widget _buildSubjectContent(
+    BuildContext context,
+    SubjectController controller,
+    List<Subject> subjects,
+  ) {
+    if (controller.isLoading && !controller.hasReceivedSnapshot) {
+      return _buildLoadingState(context);
+    }
 
-                        return SubjectCard(
-                          key: ValueKey(subject.id),
-                          subject: subject,
-                          onView: () => _showSubjectDetails(context, subject),
-                          onEdit: () => _showEditSubjectSheet(context, subject),
-                          onDelete: () =>
-                              _confirmDeleteSubject(context, subject),
-                        );
-                      },
-                    ),
+    if (controller.hasError && !controller.hasReceivedSnapshot) {
+      return _buildErrorState(context, controller);
+    }
+
+    if (subjects.isEmpty) {
+      return _buildEmptyState(
+        context,
+        controller.searchQuery.trim().isNotEmpty,
+        canModify: _canModify(controller),
+        isCached: controller.isBackendConnected && controller.isFromCache,
+      );
+    }
+
+    return ListView.separated(
+      padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+      itemCount: subjects.length,
+      separatorBuilder: (context, index) => const SizedBox(height: 12),
+      itemBuilder: (context, index) {
+        final subject = subjects[index];
+
+        return SubjectCard(
+          key: ValueKey(subject.id),
+          subject: subject,
+          onView: () => _showSubjectDetails(context, subject),
+          onEdit: () => _showEditSubjectSheet(context, subject),
+          onDelete: () => _confirmDeleteSubject(context, subject),
+        );
+      },
+    );
+  }
+
+  Widget _buildSynchronizationStatus(
+    BuildContext context,
+    SubjectController controller,
+  ) {
+    final IconData icon;
+    final Color color;
+    final String message;
+
+    if (controller.hasError) {
+      icon = Icons.error_outline_rounded;
+      color = AppColors.error;
+      message =
+          controller.errorMessage ?? 'Unable to synchronize subject data.';
+    } else if (controller.isLoading) {
+      icon = Icons.sync_rounded;
+      color = AppColors.primaryDark;
+      message = 'Loading subject data...';
+    } else if (controller.hasPendingWrites) {
+      icon = Icons.cloud_upload_outlined;
+      color = AppColors.warning;
+      message = 'Changes pending synchronization';
+    } else if (!controller.hasReceivedSnapshot) {
+      icon = Icons.cloud_off_outlined;
+      color = AppColors.textSecondary;
+      message = 'Waiting for subject data';
+    } else if (controller.isFromCache) {
+      icon = Icons.cloud_off_outlined;
+      color = AppColors.textSecondary;
+      message = 'Showing cached subject data';
+    } else {
+      icon = Icons.cloud_done_outlined;
+      color = AppColors.success;
+      message = 'Subjects synchronized';
+    }
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: color.withValues(alpha: 0.20)),
+      ),
+      child: Row(
+        children: [
+          Icon(icon, color: color, size: 20),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              message,
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: color),
+            ),
+          ),
+          if (controller.hasError)
+            IconButton(
+              tooltip: 'Retry synchronization',
+              onPressed: controller.isLoading
+                  ? null
+                  : () async {
+                      await controller.retryLoading();
+                    },
+              icon: Icon(Icons.refresh_rounded, color: color),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLoadingState(BuildContext context) {
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const CircularProgressIndicator(color: AppColors.primary),
+          const SizedBox(height: 16),
+          Text(
+            'Loading subjects...',
+            style: Theme.of(context).textTheme.bodyMedium,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildErrorState(BuildContext context, SubjectController controller) {
+    final textTheme = Theme.of(context).textTheme;
+
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(
+              Icons.cloud_off_outlined,
+              color: AppColors.error,
+              size: 56,
+            ),
+            const SizedBox(height: 16),
+            Text(
+              'Unable to load subjects',
+              style: textTheme.titleLarge,
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              controller.errorMessage ??
+                  'Please try loading your subjects again.',
+              style: textTheme.bodyMedium?.copyWith(
+                color: AppColors.textSecondary,
+              ),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 20),
+            ElevatedButton.icon(
+              onPressed: controller.isLoading
+                  ? null
+                  : () async {
+                      await controller.retryLoading();
+                    },
+              icon: const Icon(Icons.refresh_rounded),
+              label: const Text('Retry'),
             ),
           ],
         ),
@@ -399,7 +594,12 @@ class _SubjectsScreenState extends State<SubjectsScreen> {
     );
   }
 
-  Widget _buildEmptyState(BuildContext context, bool isSearching) {
+  Widget _buildEmptyState(
+    BuildContext context,
+    bool isSearching, {
+    required bool canModify,
+    required bool isCached,
+  }) {
     final textTheme = Theme.of(context).textTheme;
 
     return Center(
@@ -415,7 +615,11 @@ class _SubjectsScreenState extends State<SubjectsScreen> {
             ),
             const SizedBox(height: 16),
             Text(
-              isSearching ? 'No subjects found' : 'No subjects yet',
+              isSearching
+                  ? 'No subjects found'
+                  : isCached
+                  ? 'No cached subjects'
+                  : 'No subjects yet',
               style: textTheme.titleLarge,
               textAlign: TextAlign.center,
             ),
@@ -423,6 +627,8 @@ class _SubjectsScreenState extends State<SubjectsScreen> {
             Text(
               isSearching
                   ? 'Try searching with a different keyword.'
+                  : isCached
+                  ? 'No subjects are currently available in the local cache.'
                   : 'Add your first subject to get started.',
               style: textTheme.bodyMedium?.copyWith(
                 color: AppColors.textSecondary,
@@ -432,7 +638,9 @@ class _SubjectsScreenState extends State<SubjectsScreen> {
             if (!isSearching) ...[
               const SizedBox(height: 20),
               ElevatedButton.icon(
-                onPressed: () => _showAddSubjectSheet(context),
+                onPressed: canModify
+                    ? () => _showAddSubjectSheet(context)
+                    : null,
                 icon: const Icon(Icons.add_rounded),
                 label: const Text('Add Subject'),
               ),
